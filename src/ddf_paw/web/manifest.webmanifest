@@ -1,0 +1,15 @@
+{
+  "name": "DDF-Paw",
+  "short_name": "DDF-Paw",
+  "id": "/?app=ddf-paw",
+  "description": "Sniffing out anomalies in your data - repository security intelligence.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#1f3a6b",
+  "icons": [
+    { "src": "/static/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/static/app-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

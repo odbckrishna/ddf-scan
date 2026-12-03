@@ -1,0 +1,285 @@
+# wfx-loot IOC database - "wfx" CI-secret-stealer campaign, applied to Azure DevOps.
+#
+# The campaign was first reported against GitHub Actions; the same payload, names and channels are
+# matched here in Azure Repos history and Azure Pipelines (pipeline YAML, runs, artifacts, summaries).
+# Affected repositories may be listed as GitHub owner/name (imported or mirrored upstreams) or as
+# Azure DevOps org/project/repo.
+#
+# Network indicators are stored DEFANGED ("[.]", "hxxp") and are re-fanged in memory only to
+# build matchers. Nothing in this file is ever contacted: wfx-loot never connects to an IOC,
+# never talks to Telegram and never uses a discovered secret.
+#
+# Update this file (or pass `--iocs extra.yaml`, which is merged on top) as the campaign evolves.
+# Lists are merged by union; scalar values in the extra file override.
+
+schema: 1
+version: "2026.11.13-1"
+campaign:
+  id: wfx
+  title: '"wfx" CI-secret-stealer campaign (Azure DevOps)'
+  window_start: "2026-11-10T00:00:00Z"
+  references:
+    - title: "Endor Labs - GitHub Actions supply chain attack targeting CI secrets at scale (updated 13 Nov 2026, credits Aikido Security)"
+      url: "https://www.endorlabs.com/learn/github-actions-supply-chain-attack-targeting-ci-secrets-at-scale"
+
+# Payload generations. build_id is the identifier embedded in each payload build.
+versions:
+  v1:
+    build_id: "7e98da49"
+    c2: ["hxxp://18.143.168[.]96:8080/exfil"]
+    channels: [http, artifact, cache, step_summary]
+    notes: "Used wfx-loot-<run_id> artifacts, wfx- cache keys and <!--WFX-BEGIN--> run summaries."
+  v2:
+    build_id: "5d493fb2"
+    c2: ["hxxp://194.150.166[.]244:8080/exfil"]
+    channels: [http]
+    notes: "Adds an npm postinstall hook that runs .ci-xxxxxx.sh and appends calls to existing shell scripts."
+  v3:
+    build_id: "500cecaa"
+    c2: ["hxxp://153.75.82[.]159:8080/exfil"]
+    channels: [http, telegram]
+    notes: "Telegram used as a fallback channel (chat -1004340163187)."
+  v4:
+    build_id: "ed88e342"
+    c2: ["hxxp://127.0.0[.]1:1/x"]
+    channels: [telegram]
+    notes: "Telegram is the primary channel; the HTTP endpoint is a dead placeholder."
+  v5:
+    build_id: "986335a4"
+    c2: []
+    channels: [http, telegram, artifact, cache, step_summary, npm_hook, script_append]
+    notes: "Uses every method and sends a Telegram copy on every run. Re-hit 1,838 repositories already hit by v1/v2."
+
+# ---------------------------------------------------------------- Module 1: affected repositories
+affected:
+  repos:
+    - {repo: "nextcloud/docker", versions: [], evidence: "payload commit b4353fc0b709226943b19e9793509be4a2c3a278"}
+    - {repo: "webdriverio/webdriverio", versions: [], evidence: "probe PR #16444 pushed as 'WebdriverIO Bot'", prs: [16444]}
+    - {repo: "webdriverio/selenium-standalone", versions: [], evidence: "payload commit 78de67cc6acd5125e1880a95b9561b676dcabb9f"}
+    - {repo: "StringKe/kxen", versions: [], evidence: "probe PR #52", prs: [52]}
+    - {repo: "Alex0021/MOBR-Thymio-Time-Voyageurs", versions: [v1], evidence: "v1 payload commit 2b1d615e88171519718b97126b01aafff79b2eaa"}
+    - {repo: "alimustafvi202/markazeilm", versions: [v2], evidence: "v2 payload commit 55d236daf99038e30d1e14ced041d672d4c7104b"}
+    - {repo: "arunavamaiti/AIML", versions: [v3, v4], evidence: "v3 commit 1d5b63d498adeb1a6fb58a29d35f139fed99a547, v4 commit 54134ca5ab2ca88892043c0e9f5b63d94256dc28"}
+    - {repo: "samuelbanapour/hopcli", versions: [v5], evidence: "v5 payload commit 8423e8709d5dfa3e5139a8b5808c62042aba9c9f"}
+  # Every repository owned by these accounts is treated as affected.
+  owners:
+    - {owner: "appseed-projects5", repos: 272, note: "272 repositories hit"}
+    - {owner: "appseed-projects6", repos: 270, note: "270 repositories hit"}
+  # Owners with a partial public list: other repositories are flagged for verification (MEDIUM).
+  partial_owners:
+    - {owner: "webdriverio", note: "selenium-standalone and about 20 other webdriverio repositories were reported affected; the full list is not public"}
+  # Artefacts built from affected repositories (used to find dependents). Secrets such as registry
+  # tokens were reachable in those pipelines, so releases published inside the window need verifying.
+  products:
+    - {repo: "webdriverio/webdriverio", ecosystem: npm, names: ["webdriverio", "@wdio/*"]}
+    - {repo: "webdriverio/selenium-standalone", ecosystem: npm, names: ["selenium-standalone"]}
+    - {repo: "nextcloud/docker", ecosystem: docker, names: ["nextcloud", "library/nextcloud", "docker.io/library/nextcloud"]}
+  # Known payload commits (any of these in your history is a direct hit).
+  payload_commits:
+    - {sha: "2b1d615e88171519718b97126b01aafff79b2eaa", repo: "Alex0021/MOBR-Thymio-Time-Voyageurs", version: v1}
+    - {sha: "55d236daf99038e30d1e14ced041d672d4c7104b", repo: "alimustafvi202/markazeilm", version: v2}
+    - {sha: "1d5b63d498adeb1a6fb58a29d35f139fed99a547", repo: "arunavamaiti/AIML", version: v3}
+    - {sha: "54134ca5ab2ca88892043c0e9f5b63d94256dc28", repo: "arunavamaiti/AIML", version: v4}
+    - {sha: "8423e8709d5dfa3e5139a8b5808c62042aba9c9f", repo: "samuelbanapour/hopcli", version: v5}
+    - {sha: "b4353fc0b709226943b19e9793509be4a2c3a278", repo: "nextcloud/docker", version: null}
+    - {sha: "78de67cc6acd5125e1880a95b9561b676dcabb9f", repo: "webdriverio/selenium-standalone", version: null}
+
+# ---------------------------------------------------------------- Module 2: git / Azure Repos / Azure Pipelines
+git:
+  pr_titles: ["docs: dependency audit notes"]
+  branch_patterns:
+    - "^wfx-docs$"
+    - "^chore/[a-z0-9]{8}$"
+    - "^ci-check-[0-9]{4}$"
+  commit_messages:
+    - "ci: refresh build cache"
+    - "chore: add ci helper"
+    - "chore: add dependency audit workflow"
+    - "ci: restore"
+    - "ci: cleanup"
+  revert_messages: ["ci: restore", "ci: cleanup"]
+  sandwich_window_seconds: 90        # payload -> campaign revert ("~60 s"; 30 s tolerance for clock skew)
+  quick_revert_window_seconds: 180   # heuristic add -> revert under any message (Module 9)
+  artifact_patterns: ["^wfx-loot-[0-9]+$"]
+  cache_key_prefixes: ["wfx-"]
+  step_summary_markers: ["<!--WFX-BEGIN-->"]
+  # Step names injected into existing workflows.
+  step_names: ["Pass runtime", "Restore cache j632"]
+  # Docs-only probe PR burst (Module 9): this many docs-only PRs from at least this many
+  # distinct accounts within this many hours.
+  probe_burst: {min_prs: 3, min_accounts: 3, hours: 72}
+
+# ---------------------------------------------------------------- Module 3: files and content
+files:
+  name_patterns:
+    - '(^|/)\.ci-[a-z0-9]{6}\.sh$'
+    - '(^|/)build-audit-[a-z0-9]{6}\.ya?ml$'
+  example_names: [".ci-a4oytg.sh"]
+  sha256:
+    - {sha256: "89695abb392d5cfd4972672961e644bb46baa98aa1ed7173c2a2816c762735cf", note: "payload script"}
+  build_ids: {"7e98da49": v1, "5d493fb2": v2, "500cecaa": v3, "ed88e342": v4, "986335a4": v5}
+  strings: ["WF_CALLBACK", "WF_CTOKEN", "WF_SECRETS", "WF_VARS", "b42d70a7aab9140ca19e8249"]
+  # Job / runtime tokens a payload reads to act as the pipeline (Azure Pipelines first).
+  runtime_tokens: ["System.AccessToken", "SYSTEM_ACCESSTOKEN", "SYSTEM_OIDCREQUESTURI", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+  lifecycle_hooks: [preinstall, install, postinstall, prepare, prepack, postpack]
+
+# ---------------------------------------------------------------- Module 4: network
+network:
+  endpoints:
+    - {value: "194.150.166[.]244", port: 8080, path: "/exfil", version: v2}
+    - {value: "18.143.168[.]96", port: 8080, path: "/exfil", version: v1}
+    - {value: "153.75.82[.]159", port: 8080, path: "/exfil", version: v3}
+    - {value: "127.0.0[.]1", port: 1, path: "/x", version: v4, port_required: true}
+  generic:
+    raw_ip_port: 8080
+    exfil_path: "/exfil"
+
+# ---------------------------------------------------------------- Module 5: Telegram (detect only)
+telegram:
+  chat_ids: ["-1004340163187"]
+  domains: ["api.telegram[.]org", "t[.]me", "core.telegram[.]org", "telegram[.]me"]
+  api_methods: [sendDocument, sendMessage, sendPhoto]
+  bot_token_pattern: '(?<![0-9])[0-9]{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])'  # no word boundary: tokens sit inside /bot<token>/
+  chat_id_pattern: '-100[0-9]{10}'
+  chat_id_proximity_chars: 600
+  env_names: [TG_TOKEN, TELEGRAM_BOT_TOKEN, BOT_TOKEN, CHAT_ID, TG_CHAT_ID, TELEGRAM_CHAT_ID]
+  # Telegram's published ranges (core.telegram[.]org/resources/cidr.txt). Static on purpose:
+  # wfx-loot never fetches anything from Telegram. Verify and update by hand.
+  cidrs:
+    - 91.108.56.0/22
+    - 91.105.192.0/23
+    - 91.108.4.0/22
+    - 91.108.8.0/22
+    - 91.108.12.0/22
+    - 91.108.16.0/22
+    - 149.154.160.0/20
+    - 185.76.151.0/24
+    - 95.161.64.0/20
+    - 2001:b28:f23c::/48
+    - 2001:b28:f23d::/48
+    - 2001:b28:f23f::/48
+    - 2001:67c:4e8::/48
+    - 2a0a:f280::/32
+  # Bot IDs (the digits before ':') of your own legitimate bots; matches become INFO.
+  allowed_bot_ids: []
+
+# ---------------------------------------------------------------- Module 6: packages
+packages:
+  - ecosystem: packagist
+    name: "digitalelvis/neuronai-studio"
+    versions: ["3.14.3"]
+    severity: critical
+    note: "Any machine or pipeline that installed (or opened) this version must be treated as compromised."
+  - ecosystem: go
+    name: "github.com/onuragtas/docker-env"
+    versions: ["v1.0.278", "v1.0.280"]
+    severity: medium
+    note: "The payload lives only in a workflow file of the module repository; consumers are likely unaffected - verify and move off these versions."
+
+# ---------------------------------------------------------------- Module 7: cloud persistence
+cloud:
+  # Workload identity federation issuers: Azure DevOps service connections first, GitHub Actions for mirrored upstreams.
+  oidc_issuers: ["vstoken.dev.azure.com", "token.actions.githubusercontent.com"]
+  aws:
+    persistence_events: [CreateAccessKey, UpdateAssumeRolePolicy, CreateRole, CreateUser, CreateLoginProfile, UpdateLoginProfile, AttachUserPolicy, PutUserPolicy, AttachRolePolicy, PutRolePolicy, CreateOpenIDConnectProvider, AddClientIDToOpenIDConnectProvider]
+    oidc_events: [AssumeRoleWithWebIdentity]
+  entra:
+    fic_name_patterns: ["^wfx-ci-"]
+    azure_cli_app_id: "04b07795-8ddb-461a-bbee-02f9e1bf7b46"
+  gcp:
+    token_methods: ["GenerateAccessToken", "GenerateIdToken", "ExchangeToken"]
+  vault:
+    login_paths: ['^auth/[^/]*(jwt|oidc|github)[^/]*/login', '^auth/[^/]+/login']
+  kubernetes:
+    token_resources: [tokenreviews, "serviceaccounts/token"]
+
+# ---------------------------------------------------------------- Module 8: credential classes
+# Secret/variable names are classified by these patterns (case-insensitive) to map exposure.
+credential_classes:
+  cloud-aws: ['AWS', 'AMAZON']
+  cloud-azure: ['AZURE', 'ARM_CLIENT', 'ENTRA', '_TENANT']
+  cloud-gcp: ['GCP', 'GOOGLE_(APPLICATION|CREDENTIALS)', 'GCLOUD', 'GKE']
+  docker: ['DOCKER', 'REGISTRY', 'GHCR', 'ACR_', 'ECR_', 'QUAY']
+  kubernetes: ['KUBE', 'K8S', 'HELM']
+  vault: ['VAULT']
+  terraform: ['TERRAFORM', 'TF_API', 'TFE_', 'TF_TOKEN']
+  npm: ['NPM', 'NODE_AUTH']
+  pypi: ['PYPI', 'TWINE']
+  packagist: ['PACKAGIST', 'COMPOSER']
+  crates: ['CARGO', 'CRATES']
+  ssh: ['SSH', 'DEPLOY_KEY', 'ID_RSA', 'ID_ED25519']
+  gpg: ['GPG', 'PGP', 'SIGNING_KEY']
+  ai-openai: ['OPENAI']
+  ai-anthropic: ['ANTHROPIC', 'CLAUDE']
+  ai-gemini: ['GEMINI', 'GOOGLE_AI', 'VERTEX']
+  ai-huggingface: ['HUGGING', '(^|_)HF_']
+  ai-cursor: ['CURSOR']
+  ai-copilot: ['COPILOT']
+  azure-devops: ['AZURE_DEVOPS', 'AZDO', 'ADO_', 'SYSTEM_ACCESSTOKEN', '_PAT$', 'PAT_']
+  nuget: ['NUGET']
+  github-token: ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_PAT', 'BOT_TOKEN']
+  telegram: ['TELEGRAM', '(^|_)TG_']
+  database: ['DATABASE', 'POSTGRES', 'MYSQL', 'MONGO', 'REDIS', '_DSN$']
+  generic: ['TOKEN', 'SECRET', 'PASSWORD', 'API_KEY', 'APIKEY', 'PRIVATE_KEY']
+# Pipeline tasks whose use implies a credential class even when the variable name is generic
+# (task name before '@', lower case).
+credential_tasks:
+  azurecli: cloud-azure
+  azurepowershell: cloud-azure
+  azureresourcemanagertemplatedeployment: cloud-azure
+  azurewebapp: cloud-azure
+  azurefunctionapp: cloud-azure
+  azurekeyvault: cloud-azure
+  azurefilecopy: cloud-azure
+  awscli: cloud-aws
+  awsshellscript: cloud-aws
+  awspowershellmodulescript: cloud-aws
+  s3upload: cloud-aws
+  googlecloudsdkinstaller: cloud-gcp
+  docker: docker
+  dockercompose: docker
+  kubernetes: kubernetes
+  kubernetesmanifest: kubernetes
+  helmdeploy: kubernetes
+  npmauthenticate: npm
+  twineauthenticate: pypi
+  pipauthenticate: pypi
+  nugetauthenticate: nuget
+  nugetcommand: nuget
+  installsshkey: ssh
+  copyfilesoverssh: ssh
+  sshdeploy: ssh
+  terraformtaskv4: terraform
+  terraformtaskv3: terraform
+  terraformtask: terraform
+# Service connection types (endpoint "type" from the API) and the credential class they hold.
+credential_endpoint_types:
+  azurerm: cloud-azure
+  azureservicebus: cloud-azure
+  aws: cloud-aws
+  googlecloudserviceendpoint: cloud-gcp
+  gcp: cloud-gcp
+  kubernetes: kubernetes
+  dockerregistry: docker
+  externalnpmregistry: npm
+  externalnugetfeed: nuget
+  externalpythonuploadfeed: pypi
+  externaltfs: azure-devops
+  ssh: ssh
+  github: github-token
+  githubenterprise: github-token
+  generic: generic
+  terraform: terraform
+  hashicorpvault: vault
+# Actions whose use implies a credential class (GitHub Actions workflows still present in imported repositories).
+credential_actions:
+  docker/login-action: docker
+  aws-actions/configure-aws-credentials: cloud-aws
+  azure/login: cloud-azure
+  google-github-actions/auth: cloud-gcp
+  hashicorp/vault-action: vault
+  hashicorp/setup-terraform: terraform
+  azure/k8s-set-context: kubernetes
+  pypa/gh-action-pypi-publish: pypi
+  webfactory/ssh-agent: ssh
+  crazy-max/ghaction-import-gpg: gpg

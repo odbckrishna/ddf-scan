@@ -1,0 +1,1556 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "wfx-loot",
+          "version": "0.1.0",
+          "semanticVersion": "0.1.0",
+          "rules": [
+            {
+              "id": "M1.1",
+              "name": "Knownaffectedrepository",
+              "shortDescription": {
+                "text": "Known affected repository"
+              },
+              "fullDescription": {
+                "text": "Repository is on the published affected list (seed list in iocs.yaml)."
+              },
+              "help": {
+                "text": "Affected repositories: Repository is on the published affected list (seed list in iocs.yaml).",
+                "markdown": "**Affected repositories** - Repository is on the published affected list (seed list in iocs.yaml)."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-1"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M1.2",
+              "name": "Ownedbyacampaignaccount",
+              "shortDescription": {
+                "text": "Owned by a campaign account"
+              },
+              "fullDescription": {
+                "text": "Repository is owned by appseed-projects5 / appseed-projects6 (every repository there is affected)."
+              },
+              "help": {
+                "text": "Affected repositories: Repository is owned by appseed-projects5 / appseed-projects6 (every repository there is affected).",
+                "markdown": "**Affected repositories** - Repository is owned by appseed-projects5 / appseed-projects6 (every repository there is affected)."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-1"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M1.3",
+              "name": "Listedinaffected_repos.csv",
+              "shortDescription": {
+                "text": "Listed in affected_repos.csv"
+              },
+              "fullDescription": {
+                "text": "Repository appears in the supplied affected_repos.csv."
+              },
+              "help": {
+                "text": "Affected repositories: Repository appears in the supplied affected_repos.csv.",
+                "markdown": "**Affected repositories** - Repository appears in the supplied affected_repos.csv."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-1"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M1.4",
+              "name": "Forkofalistedrepository",
+              "shortDescription": {
+                "text": "Fork of a listed repository"
+              },
+              "fullDescription": {
+                "text": "Repository is a fork (or mirror remote) of an affected repository."
+              },
+              "help": {
+                "text": "Affected repositories: Repository is a fork (or mirror remote) of an affected repository.",
+                "markdown": "**Affected repositories** - Repository is a fork (or mirror remote) of an affected repository."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-1"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M1.5",
+              "name": "Dependsonalistedrepository",
+              "shortDescription": {
+                "text": "Depends on a listed repository"
+              },
+              "fullDescription": {
+                "text": "Workflows, manifests, submodules, images or the dependency graph pull code or artefacts from an affected repository."
+              },
+              "help": {
+                "text": "Affected repositories: Workflows, manifests, submodules, images or the dependency graph pull code or artefacts from an affected repository.",
+                "markdown": "**Affected repositories** - Workflows, manifests, submodules, images or the dependency graph pull code or artefacts from an affected repository."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-1"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M2.1",
+              "name": "ProbePR'docs:dependencyauditnotes'",
+              "shortDescription": {
+                "text": "Probe PR 'docs: dependency audit notes'"
+              },
+              "fullDescription": {
+                "text": "Pull request with the exact campaign title."
+              },
+              "help": {
+                "text": "Git & GitHub IOCs: Pull request with the exact campaign title.",
+                "markdown": "**Git & GitHub IOCs** - Pull request with the exact campaign title."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-2"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M2.2",
+              "name": "Campaignbranchnames",
+              "shortDescription": {
+                "text": "Campaign branch names"
+              },
+              "fullDescription": {
+                "text": "Branches wfx-docs, chore/[a-z0-9]{8}, ci-check-[0-9]{4} - live, deleted (activity log) or as PR heads."
+              },
+              "help": {
+                "text": "Git & GitHub IOCs: Branches wfx-docs, chore/[a-z0-9]{8}, ci-check-[0-9]{4} - live, deleted (activity log) or as PR heads.",
+                "markdown": "**Git & GitHub IOCs** - Branches wfx-docs, chore/[a-z0-9]{8}, ci-check-[0-9]{4} - live, deleted (activity log) or as PR heads."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-2"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M2.3",
+              "name": "Campaigncommitmessages",
+              "shortDescription": {
+                "text": "Campaign commit messages"
+              },
+              "fullDescription": {
+                "text": "Commits titled 'ci: refresh build cache', 'chore: add ci helper', 'chore: add dependency audit workflow', 'ci: restore', 'ci: cleanup'."
+              },
+              "help": {
+                "text": "Git & GitHub IOCs: Commits titled 'ci: refresh build cache', 'chore: add ci helper', 'chore: add dependency audit workflow', 'ci: restore', 'ci: cleanup'.",
+                "markdown": "**Git & GitHub IOCs** - Commits titled 'ci: refresh build cache', 'chore: add ci helper', 'chore: add dependency audit workflow', 'ci: restore', 'ci: cleanup'."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-2"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M2.4",
+              "name": "Sandwichcommit",
+              "shortDescription": {
+                "text": "Sandwich commit"
+              },
+              "fullDescription": {
+                "text": "A payload commit reverted within ~60 s by 'ci: restore' / 'ci: cleanup' - checked across all history."
+              },
+              "help": {
+                "text": "Git & GitHub IOCs: A payload commit reverted within ~60 s by 'ci: restore' / 'ci: cleanup' - checked across all history.",
+                "markdown": "**Git & GitHub IOCs** - A payload commit reverted within ~60 s by 'ci: restore' / 'ci: cleanup' - checked across all history."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-2"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M2.5",
+              "name": "Workflowrun-numbergaps",
+              "shortDescription": {
+                "text": "Workflow run-number gaps"
+              },
+              "fullDescription": {
+                "text": "Deleted workflow runs right after a suspicious commit (strongest signal), runs of payload commits and build-audit-* workflows."
+              },
+              "help": {
+                "text": "Git & GitHub IOCs: Deleted workflow runs right after a suspicious commit (strongest signal), runs of payload commits and build-audit-* workflows.",
+                "markdown": "**Git & GitHub IOCs** - Deleted workflow runs right after a suspicious commit (strongest signal), runs of payload commits and build-audit-* workflows."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-2"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M2.6",
+              "name": "Fake'success'statuses",
+              "shortDescription": {
+                "text": "Fake 'success' statuses"
+              },
+              "fullDescription": {
+                "text": "Success commit statuses created with GITHUB_TOKEN (github-actions[bot]) on suspicious commits."
+              },
+              "help": {
+                "text": "Git & GitHub IOCs: Success commit statuses created with GITHUB_TOKEN (github-actions[bot]) on suspicious commits.",
+                "markdown": "**Git & GitHub IOCs** - Success commit statuses created with GITHUB_TOKEN (github-actions[bot]) on suspicious commits."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-2"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M2.7",
+              "name": "wfx-loot-<run_id>artifacts",
+              "shortDescription": {
+                "text": "wfx-loot-<run_id> artifacts"
+              },
+              "fullDescription": {
+                "text": "Workflow artifacts named wfx-loot-<run_id> (also expired ones)."
+              },
+              "help": {
+                "text": "Git & GitHub IOCs: Workflow artifacts named wfx-loot-<run_id> (also expired ones).",
+                "markdown": "**Git & GitHub IOCs** - Workflow artifacts named wfx-loot-<run_id> (also expired ones)."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-2"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M2.8",
+              "name": "wfx-cachekeys",
+              "shortDescription": {
+                "text": "wfx- cache keys"
+              },
+              "fullDescription": {
+                "text": "Actions cache entries whose key starts with wfx-."
+              },
+              "help": {
+                "text": "Git & GitHub IOCs: Actions cache entries whose key starts with wfx-.",
+                "markdown": "**Git & GitHub IOCs** - Actions cache entries whose key starts with wfx-."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-2"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M2.9",
+              "name": "<!--WFX-BEGIN-->stepsummaries",
+              "shortDescription": {
+                "text": "<!--WFX-BEGIN--> step summaries"
+              },
+              "fullDescription": {
+                "text": "Step summaries / check-run output / job logs containing the WFX marker."
+              },
+              "help": {
+                "text": "Git & GitHub IOCs: Step summaries / check-run output / job logs containing the WFX marker.",
+                "markdown": "**Git & GitHub IOCs** - Step summaries / check-run output / job logs containing the WFX marker."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-2"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M2.10",
+              "name": "Knownpayloadcommits",
+              "shortDescription": {
+                "text": "Known payload commits"
+              },
+              "fullDescription": {
+                "text": "A commit published as a campaign payload commit exists in this repository."
+              },
+              "help": {
+                "text": "Git & GitHub IOCs: A commit published as a campaign payload commit exists in this repository.",
+                "markdown": "**Git & GitHub IOCs** - A commit published as a campaign payload commit exists in this repository."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-2"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M3.1",
+              "name": "Payloadfilenames",
+              "shortDescription": {
+                "text": "Payload file names"
+              },
+              "fullDescription": {
+                "text": ".ci-[a-z0-9]{6}.sh or .github/workflows/build-audit-[a-z0-9]{6}.yml in the tree or anywhere in history."
+              },
+              "help": {
+                "text": "File & content IOCs: .ci-[a-z0-9]{6}.sh or .github/workflows/build-audit-[a-z0-9]{6}.yml in the tree or anywhere in history.",
+                "markdown": "**File & content IOCs** - .ci-[a-z0-9]{6}.sh or .github/workflows/build-audit-[a-z0-9]{6}.yml in the tree or anywhere in history."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-3"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M3.2",
+              "name": "PayloadSHA-256",
+              "shortDescription": {
+                "text": "Payload SHA-256"
+              },
+              "fullDescription": {
+                "text": "A file whose SHA-256 equals a known payload hash."
+              },
+              "help": {
+                "text": "File & content IOCs: A file whose SHA-256 equals a known payload hash.",
+                "markdown": "**File & content IOCs** - A file whose SHA-256 equals a known payload hash."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-3"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M3.3",
+              "name": "PayloadbuildIDs",
+              "shortDescription": {
+                "text": "Payload build IDs"
+              },
+              "fullDescription": {
+                "text": "Build identifiers 7e98da49 (v1), 5d493fb2 (v2), 500cecaa (v3), ed88e342 (v4), 986335a4 (v5)."
+              },
+              "help": {
+                "text": "File & content IOCs: Build identifiers 7e98da49 (v1), 5d493fb2 (v2), 500cecaa (v3), ed88e342 (v4), 986335a4 (v5).",
+                "markdown": "**File & content IOCs** - Build identifiers 7e98da49 (v1), 5d493fb2 (v2), 500cecaa (v3), ed88e342 (v4), 986335a4 (v5)."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-3"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M3.4",
+              "name": "Payloadstrings",
+              "shortDescription": {
+                "text": "Payload strings"
+              },
+              "fullDescription": {
+                "text": "WF_CALLBACK, WF_CTOKEN, WF_SECRETS, WF_VARS, b42d70a7aab9140ca19e8249."
+              },
+              "help": {
+                "text": "File & content IOCs: WF_CALLBACK, WF_CTOKEN, WF_SECRETS, WF_VARS, b42d70a7aab9140ca19e8249.",
+                "markdown": "**File & content IOCs** - WF_CALLBACK, WF_CTOKEN, WF_SECRETS, WF_VARS, b42d70a7aab9140ca19e8249."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-3"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M3.5",
+              "name": "toJSON(secrets)/toJSON(vars)",
+              "shortDescription": {
+                "text": "toJSON(secrets) / toJSON(vars)"
+              },
+              "fullDescription": {
+                "text": "Workflows serialising every secret or variable at once."
+              },
+              "help": {
+                "text": "File & content IOCs: Workflows serialising every secret or variable at once.",
+                "markdown": "**File & content IOCs** - Workflows serialising every secret or variable at once."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-3"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M3.6",
+              "name": "Runtimetokenexposure",
+              "shortDescription": {
+                "text": "Runtime token exposure"
+              },
+              "fullDescription": {
+                "text": "Workflows or scripts reading ACTIONS_RUNTIME_TOKEN / ACTIONS_ID_TOKEN_REQUEST_TOKEN."
+              },
+              "help": {
+                "text": "File & content IOCs: Workflows or scripts reading ACTIONS_RUNTIME_TOKEN / ACTIONS_ID_TOKEN_REQUEST_TOKEN.",
+                "markdown": "**File & content IOCs** - Workflows or scripts reading ACTIONS_RUNTIME_TOKEN / ACTIONS_ID_TOKEN_REQUEST_TOKEN."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-3"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M3.7",
+              "name": "Lifecyclehooks/appendedscriptlines",
+              "shortDescription": {
+                "text": "Lifecycle hooks / appended script lines"
+              },
+              "fullDescription": {
+                "text": "package.json preinstall/install/postinstall hooks or appended script lines that run .ci-*.sh."
+              },
+              "help": {
+                "text": "File & content IOCs: package.json preinstall/install/postinstall hooks or appended script lines that run .ci-*.sh.",
+                "markdown": "**File & content IOCs** - package.json preinstall/install/postinstall hooks or appended script lines that run .ci-*.sh."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-3"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M3.8",
+              "name": "Runner.Workermemoryscraping",
+              "shortDescription": {
+                "text": "Runner.Worker memory scraping"
+              },
+              "fullDescription": {
+                "text": "Reads of /proc/*/mem or /proc/*/maps aimed at the Runner.Worker process."
+              },
+              "help": {
+                "text": "File & content IOCs: Reads of /proc/*/mem or /proc/*/maps aimed at the Runner.Worker process.",
+                "markdown": "**File & content IOCs** - Reads of /proc/*/mem or /proc/*/maps aimed at the Runner.Worker process."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-3"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M3.9",
+              "name": "Injectedstepnames",
+              "shortDescription": {
+                "text": "Injected step names"
+              },
+              "fullDescription": {
+                "text": "Workflow steps named like the injected ones ('Pass runtime', 'Restore cache j632')."
+              },
+              "help": {
+                "text": "File & content IOCs: Workflow steps named like the injected ones ('Pass runtime', 'Restore cache j632').",
+                "markdown": "**File & content IOCs** - Workflow steps named like the injected ones ('Pass runtime', 'Restore cache j632')."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-3"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M4.1",
+              "name": "CampaignC2endpointsincode",
+              "shortDescription": {
+                "text": "Campaign C2 endpoints in code"
+              },
+              "fullDescription": {
+                "text": "194.150.166[.]244, 18.143.168[.]96, 153.75.82[.]159 (port 8080, /exfil), 127.0.0[.]1:1 in workflows, scripts or history."
+              },
+              "help": {
+                "text": "Network IOCs: 194.150.166[.]244, 18.143.168[.]96, 153.75.82[.]159 (port 8080, /exfil), 127.0.0[.]1:1 in workflows, scripts or history.",
+                "markdown": "**Network IOCs** - 194.150.166[.]244, 18.143.168[.]96, 153.75.82[.]159 (port 8080, /exfil), 127.0.0[.]1:1 in workflows, scripts or history."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-4"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M4.2",
+              "name": "Genericexfiltrationpattern",
+              "shortDescription": {
+                "text": "Generic exfiltration pattern"
+              },
+              "fullDescription": {
+                "text": "Raw IP on port 8080, or a POST of a gzip tarball to /exfil."
+              },
+              "help": {
+                "text": "Network IOCs: Raw IP on port 8080, or a POST of a gzip tarball to /exfil.",
+                "markdown": "**Network IOCs** - Raw IP on port 8080, or a POST of a gzip tarball to /exfil."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-4"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M4.3",
+              "name": "RunneregresstoC2",
+              "shortDescription": {
+                "text": "Runner egress to C2"
+              },
+              "fullDescription": {
+                "text": "Egress / firewall / proxy logs showing connections to campaign endpoints or the exfil pattern."
+              },
+              "help": {
+                "text": "Network IOCs: Egress / firewall / proxy logs showing connections to campaign endpoints or the exfil pattern.",
+                "markdown": "**Network IOCs** - Egress / firewall / proxy logs showing connections to campaign endpoints or the exfil pattern."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-4"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M5.1",
+              "name": "CampaignTelegramchatID",
+              "shortDescription": {
+                "text": "Campaign Telegram chat ID"
+              },
+              "fullDescription": {
+                "text": "Chat -1004340163187 in code, history or egress logs."
+              },
+              "help": {
+                "text": "Telegram exfiltration: Chat -1004340163187 in code, history or egress logs.",
+                "markdown": "**Telegram exfiltration** - Chat -1004340163187 in code, history or egress logs."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-5"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M5.2",
+              "name": "TelegramAPIcallsinCI",
+              "shortDescription": {
+                "text": "Telegram API calls in CI"
+              },
+              "fullDescription": {
+                "text": "api.telegram[.]org, /bot<token>/sendDocument|sendMessage|sendPhoto, t[.]me/, core.telegram[.]org."
+              },
+              "help": {
+                "text": "Telegram exfiltration: api.telegram[.]org, /bot<token>/sendDocument|sendMessage|sendPhoto, t[.]me/, core.telegram[.]org.",
+                "markdown": "**Telegram exfiltration** - api.telegram[.]org, /bot<token>/sendDocument|sendMessage|sendPhoto, t[.]me/, core.telegram[.]org."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-5"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M5.3",
+              "name": "Telegrambottokens",
+              "shortDescription": {
+                "text": "Telegram bot tokens"
+              },
+              "fullDescription": {
+                "text": "Bot-token pattern (masked to first/last 4); unknown bot -> HIGH."
+              },
+              "help": {
+                "text": "Telegram exfiltration: Bot-token pattern (masked to first/last 4); unknown bot -> HIGH.",
+                "markdown": "**Telegram exfiltration** - Bot-token pattern (masked to first/last 4); unknown bot -> HIGH."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-5"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M5.4",
+              "name": "Chat-IDpatternnearTelegramcalls",
+              "shortDescription": {
+                "text": "Chat-ID pattern near Telegram calls"
+              },
+              "fullDescription": {
+                "text": "-100xxxxxxxxxx chat IDs close to a Telegram call."
+              },
+              "help": {
+                "text": "Telegram exfiltration: -100xxxxxxxxxx chat IDs close to a Telegram call.",
+                "markdown": "**Telegram exfiltration** - -100xxxxxxxxxx chat IDs close to a Telegram call."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-5"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M5.5",
+              "name": "Telegramcredentialvariables",
+              "shortDescription": {
+                "text": "Telegram credential variables"
+              },
+              "fullDescription": {
+                "text": "TG_TOKEN, TELEGRAM_BOT_TOKEN, BOT_TOKEN, CHAT_ID used in CI code."
+              },
+              "help": {
+                "text": "Telegram exfiltration: TG_TOKEN, TELEGRAM_BOT_TOKEN, BOT_TOKEN, CHAT_ID used in CI code.",
+                "markdown": "**Telegram exfiltration** - TG_TOKEN, TELEGRAM_BOT_TOKEN, BOT_TOKEN, CHAT_ID used in CI code."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-5"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M5.6",
+              "name": "Multipartdocumentupload",
+              "shortDescription": {
+                "text": "Multipart document upload"
+              },
+              "fullDescription": {
+                "text": "-F document=@*.tar.gz and similar multipart uploads."
+              },
+              "help": {
+                "text": "Telegram exfiltration: -F document=@*.tar.gz and similar multipart uploads.",
+                "markdown": "**Telegram exfiltration** - -F document=@*.tar.gz and similar multipart uploads."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-5"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M5.7",
+              "name": "RunneregresstoTelegram",
+              "shortDescription": {
+                "text": "Runner egress to Telegram"
+              },
+              "fullDescription": {
+                "text": "Egress logs showing Telegram hosts or Telegram IP ranges."
+              },
+              "help": {
+                "text": "Telegram exfiltration: Egress logs showing Telegram hosts or Telegram IP ranges.",
+                "markdown": "**Telegram exfiltration** - Egress logs showing Telegram hosts or Telegram IP ranges."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-5"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M6.1",
+              "name": "Packagistdigitalelvis/neuronai-studio3.14.3",
+              "shortDescription": {
+                "text": "Packagist digitalelvis/neuronai-studio 3.14.3"
+              },
+              "fullDescription": {
+                "text": "Compromised Packagist release in composer.lock / composer.json / vendor."
+              },
+              "help": {
+                "text": "Packages: Compromised Packagist release in composer.lock / composer.json / vendor.",
+                "markdown": "**Packages** - Compromised Packagist release in composer.lock / composer.json / vendor."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-6"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M6.2",
+              "name": "Goonuragtas/docker-envv1.0.278/v1.0.280",
+              "shortDescription": {
+                "text": "Go onuragtas/docker-env v1.0.278 / v1.0.280"
+              },
+              "fullDescription": {
+                "text": "Compromised Go module versions in go.sum / go.mod."
+              },
+              "help": {
+                "text": "Packages: Compromised Go module versions in go.sum / go.mod.",
+                "markdown": "**Packages** - Compromised Go module versions in go.sum / go.mod."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-6"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M6.3",
+              "name": "IOCpackagesinlockfiles",
+              "shortDescription": {
+                "text": "IOC packages in lockfiles"
+              },
+              "fullDescription": {
+                "text": "package-lock, yarn.lock, pnpm-lock, composer.lock, go.sum checked against every package IOC."
+              },
+              "help": {
+                "text": "Packages: package-lock, yarn.lock, pnpm-lock, composer.lock, go.sum checked against every package IOC.",
+                "markdown": "**Packages** - package-lock, yarn.lock, pnpm-lock, composer.lock, go.sum checked against every package IOC."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-6"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M6.4",
+              "name": "Packagespublishedinthewindowbyimplicatedmaintainers",
+              "shortDescription": {
+                "text": "Packages published in the window by implicated maintainers"
+              },
+              "fullDescription": {
+                "text": "Dependencies released since the window start by maintainers tied to Module 1/2 hits (opt-in registry lookups)."
+              },
+              "help": {
+                "text": "Packages: Dependencies released since the window start by maintainers tied to Module 1/2 hits (opt-in registry lookups).",
+                "markdown": "**Packages** - Dependencies released since the window start by maintainers tied to Module 1/2 hits (opt-in registry lookups)."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-6"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M6.5",
+              "name": "Newinstallscriptsindependencies",
+              "shortDescription": {
+                "text": "New install scripts in dependencies"
+              },
+              "fullDescription": {
+                "text": "Dependencies that gained lifecycle (install) scripts since the window start."
+              },
+              "help": {
+                "text": "Packages: Dependencies that gained lifecycle (install) scripts since the window start.",
+                "markdown": "**Packages** - Dependencies that gained lifecycle (install) scripts since the window start."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-6"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M7.1",
+              "name": "AWSaccesskeyscreated",
+              "shortDescription": {
+                "text": "AWS access keys created"
+              },
+              "fullDescription": {
+                "text": "CreateAccessKey (and other IAM persistence) since the window; IAM keys created on/after the window start."
+              },
+              "help": {
+                "text": "Cloud persistence: CreateAccessKey (and other IAM persistence) since the window; IAM keys created on/after the window start.",
+                "markdown": "**Cloud persistence** - CreateAccessKey (and other IAM persistence) since the window; IAM keys created on/after the window start."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-7"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M7.2",
+              "name": "AWStrust-policybackdoors",
+              "shortDescription": {
+                "text": "AWS trust-policy backdoors"
+              },
+              "fullDescription": {
+                "text": "UpdateAssumeRolePolicy events; trust policies with Principal {\"AWS\": \"*\"}."
+              },
+              "help": {
+                "text": "Cloud persistence: UpdateAssumeRolePolicy events; trust policies with Principal {\"AWS\": \"*\"}.",
+                "markdown": "**Cloud persistence** - UpdateAssumeRolePolicy events; trust policies with Principal {\"AWS\": \"*\"}."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-7"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M7.3",
+              "name": "AWSAssumeRoleWithWebIdentityfromGitHubOIDC",
+              "shortDescription": {
+                "text": "AWS AssumeRoleWithWebIdentity from GitHub OIDC"
+              },
+              "fullDescription": {
+                "text": "Role assumptions by GitHub OIDC tokens of flagged or foreign repositories."
+              },
+              "help": {
+                "text": "Cloud persistence: Role assumptions by GitHub OIDC tokens of flagged or foreign repositories.",
+                "markdown": "**Cloud persistence** - Role assumptions by GitHub OIDC tokens of flagged or foreign repositories."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-7"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M7.4",
+              "name": "Entrafederatedcredentialswfx-ci-*",
+              "shortDescription": {
+                "text": "Entra federated credentials wfx-ci-*"
+              },
+              "fullDescription": {
+                "text": "Federated identity credentials named wfx-ci-* (or new GitHub-issuer credentials)."
+              },
+              "help": {
+                "text": "Cloud persistence: Federated identity credentials named wfx-ci-* (or new GitHub-issuer credentials).",
+                "markdown": "**Cloud persistence** - Federated identity credentials named wfx-ci-* (or new GitHub-issuer credentials)."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-7"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M7.5",
+              "name": "AzureCLIrefresh-tokenreuse",
+              "shortDescription": {
+                "text": "Azure CLI refresh-token reuse"
+              },
+              "fullDescription": {
+                "text": "Azure CLI non-interactive sign-ins from unusual / runner / IOC IPs."
+              },
+              "help": {
+                "text": "Cloud persistence: Azure CLI non-interactive sign-ins from unusual / runner / IOC IPs.",
+                "markdown": "**Cloud persistence** - Azure CLI non-interactive sign-ins from unusual / runner / IOC IPs."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-7"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M7.6",
+              "name": "GCPGenerateAccessTokenfromGitHubOIDC",
+              "shortDescription": {
+                "text": "GCP GenerateAccessToken from GitHub OIDC"
+              },
+              "fullDescription": {
+                "text": "Service-account token minting by GitHub OIDC principals of flagged or foreign repositories."
+              },
+              "help": {
+                "text": "Cloud persistence: Service-account token minting by GitHub OIDC principals of flagged or foreign repositories.",
+                "markdown": "**Cloud persistence** - Service-account token minting by GitHub OIDC principals of flagged or foreign repositories."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-7"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M7.7",
+              "name": "Vaultlogins/K8stokenreviewsfromrunners",
+              "shortDescription": {
+                "text": "Vault logins / K8s token reviews from runners"
+              },
+              "fullDescription": {
+                "text": "Vault auth and Kubernetes TokenReview/TokenRequest calls from runner or IOC IPs."
+              },
+              "help": {
+                "text": "Cloud persistence: Vault auth and Kubernetes TokenReview/TokenRequest calls from runner or IOC IPs.",
+                "markdown": "**Cloud persistence** - Vault auth and Kubernetes TokenReview/TokenRequest calls from runner or IOC IPs."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-7"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M8.1",
+              "name": "Reachablesecretsandvariables",
+              "shortDescription": {
+                "text": "Reachable secrets and variables"
+              },
+              "fullDescription": {
+                "text": "Repository, organisation and environment secrets/variables reachable by workflows."
+              },
+              "help": {
+                "text": "Exposure mapping: Repository, organisation and environment secrets/variables reachable by workflows.",
+                "markdown": "**Exposure mapping** - Repository, organisation and environment secrets/variables reachable by workflows."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-8"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M8.2",
+              "name": "GITHUB_TOKENpermissions",
+              "shortDescription": {
+                "text": "GITHUB_TOKEN permissions"
+              },
+              "fullDescription": {
+                "text": "Default workflow token permissions and write-all workflows."
+              },
+              "help": {
+                "text": "Exposure mapping: Default workflow token permissions and write-all workflows.",
+                "markdown": "**Exposure mapping** - Default workflow token permissions and write-all workflows."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-8"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M8.3",
+              "name": "OIDCtrust",
+              "shortDescription": {
+                "text": "OIDC trust"
+              },
+              "fullDescription": {
+                "text": "Workflows that can mint OIDC tokens and cloud roles that trust this repository."
+              },
+              "help": {
+                "text": "Exposure mapping: Workflows that can mint OIDC tokens and cloud roles that trust this repository.",
+                "markdown": "**Exposure mapping** - Workflows that can mint OIDC tokens and cloud roles that trust this repository."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-8"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M8.4",
+              "name": "Credentialclassesreachable",
+              "shortDescription": {
+                "text": "Credential classes reachable"
+              },
+              "fullDescription": {
+                "text": "Cloud, Docker/K8s/Vault/Terraform, npm/PyPI/Packagist/crates, SSH/GPG and AI (OpenAI, Anthropic, Gemini, Hugging Face, Cursor, Copilot) credentials."
+              },
+              "help": {
+                "text": "Exposure mapping: Cloud, Docker/K8s/Vault/Terraform, npm/PyPI/Packagist/crates, SSH/GPG and AI (OpenAI, Anthropic, Gemini, Hugging Face, Cursor, Copilot) credentials.",
+                "markdown": "**Exposure mapping** - Cloud, Docker/K8s/Vault/Terraform, npm/PyPI/Packagist/crates, SSH/GPG and AI (OpenAI, Anthropic, Gemini, Hugging Face, Cursor, Copilot) credentials."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-8"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M8.5",
+              "name": "Re-compromised(v1/v2andv5)",
+              "shortDescription": {
+                "text": "Re-compromised (v1/v2 and v5)"
+              },
+              "fullDescription": {
+                "text": "Hit by v1/v2 and again by v5: rotated secrets were stolen again."
+              },
+              "help": {
+                "text": "Exposure mapping: Hit by v1/v2 and again by v5: rotated secrets were stolen again.",
+                "markdown": "**Exposure mapping** - Hit by v1/v2 and again by v5: rotated secrets were stolen again."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-8"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M9.1",
+              "name": "Secretsfunnelledintoonevariable",
+              "shortDescription": {
+                "text": "Secrets funnelled into one variable"
+              },
+              "fullDescription": {
+                "text": "Many secrets concatenated into a single env var or input."
+              },
+              "help": {
+                "text": "Heuristics: Many secrets concatenated into a single env var or input.",
+                "markdown": "**Heuristics** - Many secrets concatenated into a single env var or input."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-9"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M9.2",
+              "name": "Environment/credentialarchiving",
+              "shortDescription": {
+                "text": "Environment / credential archiving"
+              },
+              "fullDescription": {
+                "text": "env | gzip, base64 of the environment, tar czf of $HOME, ~/.aws, ~/.kube, ~/.config/gcloud."
+              },
+              "help": {
+                "text": "Heuristics: env | gzip, base64 of the environment, tar czf of $HOME, ~/.aws, ~/.kube, ~/.config/gcloud.",
+                "markdown": "**Heuristics** - env | gzip, base64 of the environment, tar czf of $HOME, ~/.aws, ~/.kube, ~/.config/gcloud."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-9"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M9.3",
+              "name": "Add->revertwithinseconds",
+              "shortDescription": {
+                "text": "Add -> revert within seconds"
+              },
+              "fullDescription": {
+                "text": "Changes reverted within seconds under other commit messages."
+              },
+              "help": {
+                "text": "Heuristics: Changes reverted within seconds under other commit messages.",
+                "markdown": "**Heuristics** - Changes reverted within seconds under other commit messages."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-9"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M9.4",
+              "name": "Docs-onlyprobePRbursts",
+              "shortDescription": {
+                "text": "Docs-only probe PR bursts"
+              },
+              "fullDescription": {
+                "text": "Bursts of docs-only pull requests from many accounts."
+              },
+              "help": {
+                "text": "Heuristics: Bursts of docs-only pull requests from many accounts.",
+                "markdown": "**Heuristics** - Bursts of docs-only pull requests from many accounts."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-9"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M9.5",
+              "name": "pull_request_targetcheckingoutPRhead",
+              "shortDescription": {
+                "text": "pull_request_target checking out PR head"
+              },
+              "fullDescription": {
+                "text": "Privileged pull_request_target workflows that check out untrusted PR code."
+              },
+              "help": {
+                "text": "Heuristics: Privileged pull_request_target workflows that check out untrusted PR code.",
+                "markdown": "**Heuristics** - Privileged pull_request_target workflows that check out untrusted PR code."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-9"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M9.6",
+              "name": "Directpushesoutsidenormalhours",
+              "shortDescription": {
+                "text": "Direct pushes outside normal hours"
+              },
+              "fullDescription": {
+                "text": "Admin/bot direct pushes or force pushes to the default branch outside working hours."
+              },
+              "help": {
+                "text": "Heuristics: Admin/bot direct pushes or force pushes to the default branch outside working hours.",
+                "markdown": "**Heuristics** - Admin/bot direct pushes or force pushes to the default branch outside working hours."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-9"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M9.7",
+              "name": "Newdeploykeys,webhooks,GitHubApps",
+              "shortDescription": {
+                "text": "New deploy keys, webhooks, GitHub Apps"
+              },
+              "fullDescription": {
+                "text": "Deploy keys, webhooks or app installations created since the window start."
+              },
+              "help": {
+                "text": "Heuristics: Deploy keys, webhooks or app installations created since the window start.",
+                "markdown": "**Heuristics** - Deploy keys, webhooks or app installations created since the window start."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-9"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "M9.8",
+              "name": "ClassicPAT/ghCLItokenfromnewIPs",
+              "shortDescription": {
+                "text": "Classic PAT / gh CLI token from new IPs"
+              },
+              "fullDescription": {
+                "text": "Classic PATs or gh CLI OAuth tokens used from IPs/ASNs not seen before the window."
+              },
+              "help": {
+                "text": "Heuristics: Classic PATs or gh CLI OAuth tokens used from IPs/ASNs not seen before the window.",
+                "markdown": "**Heuristics** - Classic PATs or gh CLI OAuth tokens used from IPs/ASNs not seen before the window."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "supply-chain",
+                  "wfx-campaign",
+                  "module-9"
+                ],
+                "security-severity": "8.0"
+              }
+            }
+          ],
+          "informationUri": "https://www.endorlabs.com/learn/github-actions-supply-chain-attack-targeting-ci-secrets-at-scale"
+        }
+      },
+      "automationDetails": {
+        "id": "wfx-loot/empty/"
+      },
+      "results": []
+    }
+  ]
+}

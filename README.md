@@ -1,0 +1,273 @@
+# DDF-Paw
+
+*Sniffing out anomalies in your data.*
+
+Security scanner for Azure Repos. Pick repositories from your Azure DevOps organization (or paste a URL) and DDF-Paw:
+
+* mirrors every branch and tag (read-only, hardened clone),
+* replays the **push log** and every **pull request** through the Azure DevOps API,
+* tracks **deleted branches, feature branches, force pushes, tags and pull requests**,
+* scans **every file version in history** for secrets and threat indicators,
+* runs **49 validations** (35 core checks + the **WFX Loot** threat pack), and
+* produces a scored report with charts, top anomalies and a **reviewer checklist** where each item is marked **Right ✓** or **Wrong ✗**, and
+* for several repositories at once, a **consolidated report**: portfolio score, a check × repository matrix, every anomaly, threat exposure per repository and the reviewers' **collective notes**.
+
+All analysis runs locally. **No LLM or other third-party service is called.** The only outbound connections go to the repository host you scan.
+
+---
+
+## Quick start
+
+```bash
+uv run ddf-paw                 # web UI on http://localhost:8080
+uv run ddf-paw demo --serve    # optional: scan a fictitious organization (5 synthetic repos), then open the UI with it browsable
+```
+
+Set a PAT to unlock pull-request, push-log, policy and audit checks:
+
+```bash
+export AZURE_DEVOPS_PAT=...     # Windows PowerShell: $env:AZURE_DEVOPS_PAT="..."
+uv run ddf-paw
+```
+
+PAT scopes:
+
+| Scope | Needed for |
+|---|---|
+| **Code (Read)** | Clone, pull requests, push log, policies. Required. |
+| **Project and Team (Read)** | Listing projects in the home-screen browser |
+| **User Profile (Read)** | Discovering your organizations automatically. This needs a PAT created for *All accessible organizations*. Alternatively, set `DDF_AZURE_ORGS` or type the organization name. |
+| **Read audit log** | The audit-trail check (AU-001) |
+
+Without a PAT, public projects still work and the git-only checks run. Checks that need the API are marked *N/A* rather than passed.
+
+### Scanning several repositories
+
+The home screen has two modes:
+
+* **Browse Azure DevOps**: Organization → Projects (checkbox dropdown) → Repositories (checkbox dropdown, grouped by project, with search and select-all). Empty or disabled repositories are shown but cannot be selected.
+* **Paste a repository URL**: a single repository.
+
+Selecting one repository opens its report. Selecting two or more queues one scan per repository (`DDF_WORKERS` run in parallel) and opens the **consolidated report**:
+
+| Tab | Shows |
+|---|---|
+| Overview | Average posture score, severity totals, top anomalies across repositories, posture and findings per repository, the most widespread failing checks |
+| Repositories | Score, findings, failed checks, threat findings and review progress for each repository; click through to its full report |
+| Checks matrix | Every check × every repository (Fail / Warn / Pass / N/A with finding counts). Click a cell to read the result and mark it Right/Wrong with a note. |
+| Anomalies | Every finding from every repository, filterable by repository, severity, category and text |
+| Threats | Per threat pack: exposure per repository, MITRE ATT&CK techniques, highest-severity indicators, and the pack's checks per repository |
+| Collective notes | All reviewer verdicts and notes across repositories, plus the failing checks still awaiting review |
+
+Verdicts are stored per repository scan, so a note made in the consolidated view also appears in that repository's own report, and the reverse. Exports: `checklist.csv` (one row per check × repository, plus finding-level notes) and the full consolidated JSON.
+
+### Docker
+
+```bash
+docker compose up --build       # or:
+docker build -t ddf-paw .
+docker run -p 8080:8080 -e AZURE_DEVOPS_PAT -v ddf-data:/data ddf-paw
+```
+
+The image runs `uv run ddf-paw` as a non-root user with `UV_NO_SYNC=1` / `UV_OFFLINE=1`, so nothing is resolved or downloaded at runtime. The compose file also makes the root filesystem read-only and drops all capabilities.
+
+### CLI / CI gate
+
+```bash
+uv run ddf-paw scan https://dev.azure.com/org/project/_git/repo --json report.json --fail-on high
+uv run ddf-paw checks          # list all validations
+```
+
+`--fail-on` exits with code 2 when any finding is at or above that severity, so you can use the scan as a pipeline gate.
+
+---
+
+## Supported URLs
+
+| Form | Example |
+|---|---|
+| Azure DevOps Services | `https://dev.azure.com/{org}/{project}/_git/{repo}` (also `https://{org}@dev.azure.com/...`, deep links to files or PRs) |
+| Legacy host | `https://{org}.visualstudio.com/[DefaultCollection/]{project}/_git/{repo}` |
+| Azure DevOps Server (on-prem) | `https://{server}/[tfs/]{collection}/{project}/_git/{repo}` (add the host to `DDF_ALLOWED_HOSTS` and set `DDF_ALLOW_PRIVATE_HOSTS=1`) |
+| Any HTTPS git remote | GitHub, GitLab, Bitbucket: git-only analysis |
+
+Only `https://` is accepted; `ssh://`, `git://`, `http://` and `file://` are rejected.
+
+---
+
+## What is checked
+
+| Area | Checks |
+|---|---|
+| **Branches** | Inventory with type (feature, bugfix, hotfix, release, user) and creator · **deleted branches** (who, when, merged or not, removed at PR completion or manually) · force pushes or deletion of protected branches · force pushes on working branches · tag deletion or re-pointing · stale branches · merged branches left behind · naming convention · look-alike names (homoglyphs such as Cyrillic `а` in `main`, case variants, invisible characters) · unmerged work that never had a PR |
+| **Pull requests** | Inventory · policy bypass on completion · self-approval · merged with zero approvals · merged over a rejection · rubber-stamp merges (< 5 min) · sensitive files with weak review · abandoned PRs whose commits reached the default branch anyway · long-running PRs |
+| **Push integrity** | Direct commits to the default branch that did not come through a PR (authoritative with the API, heuristic without) |
+| **Commit history** | Sensitive files ever committed (keys, `.env`, tfstate, dumps) · executables · mass deletions · forged or impossible timestamps · generic or spoofed author identities · unsafe submodules, custom filter drivers and escaping symlinks |
+| **Secrets** | Every blob on every branch, including deleted files: Azure Storage keys, SAS tokens, Azure DevOps PATs, Azure AD client secrets, AWS, GitHub/GitLab tokens, private keys, connection strings, `.env` assignments, JWTs, webhooks and more. Values are never stored: only a redacted preview and a fingerprint. |
+| **Supply chain** | `--extra-index-url` (dependency confusion), plain-HTTP or unverified registries, git-URL dependencies, network-fetching npm install scripts |
+| **Branch policies** | Blocking reviewer policy on the default branch · self-approval allowed · votes not reset on push · rejections don't block / fewer than 2 reviewers · build validation · comment resolution, work items, author e-mail validation |
+| **Audit** | Policy bypass, removal and modification, repository deletion, permission changes |
+
+### Threat pack: WFX Loot
+
+Covers credential harvesting ("loot") and exfiltration through repositories and CI/CD:
+
+| ID | Detects |
+|---|---|
+| WFX-001 | Exfiltration endpoints: Discord/Telegram webhooks, webhook.site, paste sites, ngrok/cloudflared tunnels, OAST domains |
+| WFX-002 | Credential harvesting: SSH keys, cloud CLI caches, kubeconfig, IMDS/managed-identity tokens, Key Vault bulk reads, OS credential dumping |
+| WFX-003 | Secrets shipped off-box: env dumps piped to the network, `System.AccessToken` and cloud secrets sent to non-Azure hosts |
+| WFX-004 | Pipeline token exposure: secrets echoed or re-encoded to bypass log masking, `persistCredentials: true`, non-secret variables |
+| WFX-005 | Obfuscated payloads (decode-and-exec, `powershell -enc`, large embedded base64) |
+| WFX-006 | Download-and-execute cradles and LOLBin downloaders |
+| WFX-007 | Reverse shells and C2 channels |
+| WFX-008 | Cryptominers |
+| WFX-009 | Repository mirroring (`push --mirror`, `git bundle`) and staging (rclone, azcopy with SAS, archive-then-upload) |
+| WFX-010 | Offensive tooling and loot files committed |
+| WFX-011 | **Poisoned pipeline execution**: branches created and deleted within 24 h without a PR, escalated to critical when the branch changed pipeline files |
+| WFX-012 | Pipeline definitions changed on unmerged branches without review |
+| WFX-013 | New identities touching CI/CD or security-sensitive files |
+| WFX-014 | Anti-forensic cleanup: five or more refs deleted by one identity within an hour |
+| WFX-015 | **The "wfx" GitHub Actions CI-secret-stealer campaign** (Nov 2026): payload build IDs and strings, C2 endpoints, the campaign Telegram chat, injected step names, `.ci-xxxxxx.sh` payload scripts and loot markers - from the same `iocs.yaml` as [wfx-loot](#wfx-loot-campaign-scanner-for-github) |
+
+Findings are mapped to MITRE ATT&CK techniques and OWASP CI/CD risks (CICD-SEC-4, CICD-SEC-6).
+
+### Adding a threat pack or a check
+
+* **New check:** decorate a function with `@check("XX-001", "Title", "Category", description=..., recommendation=..., severity=...)` in any module under `ddf_paw/checks/`. It receives the collected `Snapshot` and returns an `Outcome(findings, summary)`.
+* **New content rule:** `content_rule(ContentRule(id=..., check_id=..., pattern=re.compile(...), severity=...))`. The engine scans every blob once, with all rules.
+* **New threat pack:** copy `src/ddf_paw/threats/wfx_loot.py`, register it with `threat_pack(ThreatPack(id="my_pack", ...))` and tag its rules and checks with `threat="my_pack"`. Add the id to `KNOWN_PACKS` in `threats/__init__.py` and enable it with `DDF_THREAT_PACKS=wfx_loot,my_pack`. The UI picks it up automatically.
+
+---
+
+## wfx-loot: campaign scanner for GitHub
+
+`wfx-loot` ships in the same package. It is a **defensive, read-only** detection and IOC scanner for the "wfx" GitHub Actions CI-secret-stealer campaign (window from 2026-11-10).
+
+* It sends GET requests only: to the GitHub API, and to the npm registry when you opt in.
+* It never contacts Telegram or any IOC host, and never uses a secret it finds.
+* Every secret-like value is masked (first 4 and last 4 characters) in every output, including the resume state file.
+
+```bash
+export GITHUB_TOKEN=...                                   # read-only token; never passed on the command line
+uv run wfx-loot scan --org my-org --since 2026-11-10      # every repository of an organisation or user
+uv run wfx-loot scan --repo my-org/api --repo my-org/web  # single repositories
+uv run wfx-loot scan --local ./api=my-org/api             # a local clone (no API needed; add a token for API checks)
+uv run wfx-loot scan --org my-org --logs cloudtrail:./exports/ct --logs ./exports/entra-signins.json \
+                     --affected-csv affected_repos.csv --registry-lookups
+uv run wfx-loot checklist                                 # all 59 checklist items and 7 hardening controls
+uv run wfx-loot iocs                                      # IOC set version and counts
+uv run wfx-loot render wfx-loot-report/wfx-loot-report.json --format html
+```
+
+**What it checks (nine modules)**
+
+1. Affected repositories (seed list, campaign accounts, `affected_repos.csv`, forks, dependents).
+2. Git and GitHub IOCs (probe PRs, campaign branches, sandwich commits, deleted runs, forged statuses, loot artifacts and caches, step summaries).
+3. File IOCs (payload names, hashes, build IDs, strings, `toJSON(secrets)`, runtime tokens, lifecycle hooks, `Runner.Worker` memory reads, injected steps).
+4. Network (C2 endpoints, raw-IP:8080 and `/exfil` uploads, runner egress).
+5. Telegram exfiltration paths, detected only and never contacted (chat IDs, Bot API calls, bot tokens, multipart uploads, runner egress).
+6. Packages (Packagist, Go, lockfile IOCs, window releases, new install scripts).
+7. Cloud persistence from log exports (AWS keys and trust policies, GitHub OIDC role assumptions, Entra `wfx-ci-*` credentials, Azure CLI token reuse, GCP, Vault, Kubernetes).
+8. Exposure mapping (reachable secrets, token permissions, OIDC, credential classes, re-compromised repositories).
+9. Heuristics.
+
+**Inputs.** `--logs [KIND:]PATH` accepts files or directories. The kind is auto-detected, or you can give it explicitly as one of `cloudtrail`, `iam-credential-report`, `iam-auth-details`, `entra-audit`, `entra-signin`, `entra-fic`, `gcp-audit`, `vault-audit`, `k8s-audit`, `github-audit` or `egress`. With `--org`, the organisation's webhooks, app installations and audit log are also read through the API (the audit log is available on Enterprise Cloud only).
+
+**Outputs**, written to `--out` (default `./wfx-loot-report/`):
+
+* Formats: console summary, `wfx-loot-report.json`, `wfx-loot-report.sarif` (SARIF 2.1.0, for code scanning) and a self-contained `wfx-loot-report.html` with no scripts.
+* Severities: CRITICAL, HIGH, MEDIUM and INFO.
+* Every repository gets a checklist with ✅ pass, ❌ fail or ➖ not checked for each item. "Not checked" always states the missing input; missing data never counts as a pass.
+* The remediation playbook has five steps: lock accounts, rotate secrets, remove cloud persistence, close PRs and verify reverts, remove bad package versions.
+* The hardening section covers controls H1–H7: CODEOWNERS on workflows, no direct pushes, read-only `GITHUB_TOKEN`, app-bound required checks, scoped OIDC, `npm ci --ignore-scripts`, and actions pinned by SHA.
+
+**Exit codes:** 0 means no finding at or above `--fail-on` (default `high`), 1 means there is one, and 2 means a usage or IOC-file error.
+
+**Scale and resume.** Repositories are scanned in parallel (`--workers 4`). Rate limits pause the scan, up to `--max-wait` seconds. If the scan has to stop, finished repositories are kept in `wfx-loot.state.json`, and `--resume` continues from there.
+
+**Updating IOCs.** IOCs live in [`src/wfx_loot/iocs.yaml`](src/wfx_loot/iocs.yaml), with network indicators stored defanged. You can merge additions without editing it: `--iocs my-update.yaml` unions lists and overrides scalars. DDF-Paw's WFX-015 check reads the same file.
+
+**GitHub Action.** [`action.yml`](action.yml) is a composite action that uses no third-party actions and passes inputs only through the environment.
+
+* It scans the checked-out repository by default; check it out with `fetch-depth: 0`. Alternatively, give it `org:` and a read-only token.
+* It writes `::error` annotations and a job summary containing the checklist, and exposes the SARIF path as an output.
+* A full example is in [`examples/wfx-loot-workflow.yml`](examples/wfx-loot-workflow.yml).
+
+**Docker:**
+
+```bash
+docker run --rm -e GITHUB_TOKEN -v "$PWD/out:/out" ddf-paw uv run wfx-loot scan --org my-org --out /out
+```
+
+The output folder must be writable by uid 10001.
+
+---
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AZURE_DEVOPS_PAT` | — | PAT for clone and API (Code: Read; + Read audit log) |
+| `DDF_GIT_TOKEN` / `DDF_GIT_USERNAME` | — / `x-access-token` | Credentials for non-Azure hosts |
+| `DDF_ALLOWED_HOSTS` | `dev.azure.com,*.visualstudio.com,github.com,gitlab.com,bitbucket.org` | Host allow-list (SSRF guard) |
+| `DDF_ALLOW_PRIVATE_HOSTS` | `0` | Allow hosts resolving to private IPs (on-prem servers) |
+| `DDF_HOST` / `DDF_PORT` | `0.0.0.0` / `8080` | Web server bind |
+| `DDF_DATA_DIR` | `.ddf_data` | SQLite database and temporary clones |
+| `DDF_BASIC_AUTH` | — | `user:password` to protect the UI and API |
+| `DDF_AZURE_ORGS` | — | Comma-separated organizations offered in the browser. When set, **only** these can be browsed or batch-scanned. When unset, organizations are discovered from the PAT. |
+| `DDF_DEMO` | `0` | Adds the fictitious `acme-demo` organization (synthetic repositories, no network) to the browser |
+| `DDF_THREAT_PACKS` | `wfx_loot` | Enabled threat packs |
+| `DDF_STALE_DAYS` | `90` | Stale-branch threshold |
+| `DDF_BRANCH_PREFIXES` | `feature/,bugfix/,hotfix/,release/,users/,...` | Naming convention |
+| `DDF_MAX_COMMITS` / `DDF_MAX_PUSHES` / `DDF_MAX_PRS` | `20000` / `5000` / `3000` | History budgets (gaps are reported in the UI) |
+| `DDF_MAX_BLOB_BYTES` / `DDF_MAX_SCAN_BYTES` | `1 MB` / `300 MB` | Content-scan budgets |
+| `DDF_WORKERS` | `2` | Concurrent scans |
+| `DDF_KEEP_CLONES` | `0` | Keep mirrors after the scan (for forensics) |
+| `DDF_VERIFY_TLS` | `1` | TLS verification for API calls (use `SSL_CERT_FILE` for a corporate CA) |
+
+---
+
+## Security design
+
+* **No AI or third-party calls.** The only outbound traffic is git and REST `GET` requests to the scanned host (plus `auditservice.dev.azure.com` for the audit log and `app.vssps.visualstudio.com` for organization discovery). The UI loads no CDN assets.
+* **Browsing is constrained.** Organization names are validated, project and repository names are URL-encoded, and requests go only to `dev.azure.com`. Repository URLs for batch scans are built by the server, never taken from the browser.
+* **Hardened clone.** A bare fetch of `refs/heads/*` and `refs/tags/*` only, with no checkout. Hooks, filters, LFS smudge, credential helpers and the system and global git config are all disabled, and only HTTPS is allowed. The PAT is passed as an HTTP header through environment config, never on the command line, and is scrubbed from error messages.
+* **SSRF guard.** A host allow-list plus a block on private, loopback and link-local addresses.
+* **Secrets are never stored.** Findings keep a redacted preview (`AKIA…[20 chars]`) and a SHA-256 fingerprint.
+* **Web hardening.** Strict CSP (`default-src 'self'`, no inline script), `X-Frame-Options: DENY` and `nosniff`. All repository-supplied text is rendered as text, never HTML. CSV export is protected against formula injection. Basic auth is optional.
+
+## API
+
+| Method | Path | |
+|---|---|---|
+| `POST` | `/api/scans` `{"url": "..."}` | start a scan → `{"id"}` |
+| `GET` | `/api/scans?standalone=1` | recent scans (`standalone` hides scans that belong to a consolidated report) |
+| `GET` | `/api/scans/{id}` | status, progress, report, verdicts |
+| `PUT` | `/api/scans/{id}/verdicts/{item}` `{"verdict": "right" \| "wrong" \| null, "note": "..."}` | checklist decision |
+| `GET` | `/api/scans/{id}/checklist.csv` · `/report.json` | exports |
+| `DELETE` | `/api/scans/{id}` | delete |
+| `GET` | `/api/azure/orgs` | organizations (configured, discovered from the PAT, or demo) |
+| `GET` | `/api/azure/projects?org=` | projects of an organization (cached for 5 minutes; `&refresh=1` to reload) |
+| `GET` | `/api/azure/repos?org=&project=A&project=B` | repositories of the selected projects (all projects if none are given) |
+| `POST` | `/api/batches` `{"org": "...", "repos": [{"project": "...", "name": "..."}]}` | scan several repositories → `{"id", "scan_ids"}` |
+| `GET` | `/api/batches` · `/api/batches/{id}` | consolidated reports · status and progress of one |
+| `GET` | `/api/batches/{id}/report` | consolidated report (repositories, totals, check matrix, findings, threats, notes) |
+| `GET` | `/api/batches/{id}/checklist.csv` · `/report.json` | exports |
+| `DELETE` | `/api/batches/{id}` | delete the report, its scans and their notes |
+
+OpenAPI: `/api/docs`.
+
+## Development
+
+```bash
+uv sync
+uv run pytest            # URL parsing, rules, full pipeline on the synthetic repo, API, batches, branding and wfx-loot (every checklist item)
+```
+
+## Limitations
+
+* Pull-request, push-log, policy and audit data are available for Azure DevOps only. Other hosts get git-only analysis.
+* The repository browser lists Azure DevOps Services (`dev.azure.com`) organizations. For Azure DevOps Server (on-premises), paste repository URLs.
+* The Azure DevOps push log shows deletions and force pushes. Commits that were deleted and garbage-collected cannot be content-scanned. For short-lived deleted branches, the files changed in the tip commit are fetched through the API where the server still retains them.
+* Pattern-based detection produces some false positives by design. The checklist's Right/Wrong verdicts exist to record that triage.

@@ -1,0 +1,689 @@
+{
+  "schema": "wfx-loot/report-1",
+  "tool": {
+    "name": "wfx-loot",
+    "version": "0.1.0",
+    "read_only": true,
+    "guarantees": [
+      "GET requests only",
+      "never contacts Telegram or IOC hosts",
+      "never uses discovered secrets",
+      "secrets masked in every output"
+    ]
+  },
+  "campaign": {
+    "id": "wfx",
+    "title": "\"wfx\" GitHub Actions CI-secret-stealer campaign",
+    "window_start": "2026-11-10T00:00:00Z",
+    "references": [
+      {
+        "title": "Endor Labs - GitHub Actions supply chain attack targeting CI secrets at scale (updated 13 Nov 2026, credits Aikido Security)",
+        "url": "https://www.endorlabs.com/learn/github-actions-supply-chain-attack-targeting-ci-secrets-at-scale"
+      }
+    ],
+    "ioc_version": "2026.11.13-1",
+    "ioc_digest": "776ecfdfb8191db8"
+  },
+  "scan": {
+    "started": "2026-12-03T15:20:46Z",
+    "finished": "2026-12-03T15:20:46Z",
+    "since": "2026-11-10T00:00:00Z",
+    "until": "2026-12-03T15:20:46Z",
+    "inputs": {
+      "orgs": [
+        "my-org"
+      ],
+      "repos": [],
+      "locals": [],
+      "logs": [],
+      "affected_csv": null,
+      "ioc_files": [],
+      "token": false,
+      "api": "https://api.github.com",
+      "clone": true,
+      "deep_history": false,
+      "fetch_logs": false,
+      "registry_lookups": false,
+      "workers": 4,
+      "resumed": 0,
+      "pending": []
+    }
+  },
+  "summary": {
+    "verdict": "CLEAN",
+    "counts": {
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "info": 0
+    },
+    "repos_scanned": 0,
+    "repos_flagged": 0,
+    "re_compromised": [],
+    "versions": [],
+    "environment_verdict": "CLEAN"
+  },
+  "modules": {
+    "1": "Affected repositories",
+    "2": "Git & GitHub IOCs",
+    "3": "File & content IOCs",
+    "4": "Network IOCs",
+    "5": "Telegram exfiltration",
+    "6": "Packages",
+    "7": "Cloud persistence",
+    "8": "Exposure mapping",
+    "9": "Heuristics"
+  },
+  "checklist_items": [
+    {
+      "id": "M1.1",
+      "module": 1,
+      "title": "Known affected repository",
+      "description": "Repository is on the published affected list (seed list in iocs.yaml).",
+      "scope": "repo"
+    },
+    {
+      "id": "M1.2",
+      "module": 1,
+      "title": "Owned by a campaign account",
+      "description": "Repository is owned by appseed-projects5 / appseed-projects6 (every repository there is affected).",
+      "scope": "repo"
+    },
+    {
+      "id": "M1.3",
+      "module": 1,
+      "title": "Listed in affected_repos.csv",
+      "description": "Repository appears in the supplied affected_repos.csv.",
+      "scope": "repo"
+    },
+    {
+      "id": "M1.4",
+      "module": 1,
+      "title": "Fork of a listed repository",
+      "description": "Repository is a fork (or mirror remote) of an affected repository.",
+      "scope": "repo"
+    },
+    {
+      "id": "M1.5",
+      "module": 1,
+      "title": "Depends on a listed repository",
+      "description": "Workflows, manifests, submodules, images or the dependency graph pull code or artefacts from an affected repository.",
+      "scope": "repo"
+    },
+    {
+      "id": "M2.1",
+      "module": 2,
+      "title": "Probe PR 'docs: dependency audit notes'",
+      "description": "Pull request with the exact campaign title.",
+      "scope": "repo"
+    },
+    {
+      "id": "M2.2",
+      "module": 2,
+      "title": "Campaign branch names",
+      "description": "Branches wfx-docs, chore/[a-z0-9]{8}, ci-check-[0-9]{4} - live, deleted (activity log) or as PR heads.",
+      "scope": "repo"
+    },
+    {
+      "id": "M2.3",
+      "module": 2,
+      "title": "Campaign commit messages",
+      "description": "Commits titled 'ci: refresh build cache', 'chore: add ci helper', 'chore: add dependency audit workflow', 'ci: restore', 'ci: cleanup'.",
+      "scope": "repo"
+    },
+    {
+      "id": "M2.4",
+      "module": 2,
+      "title": "Sandwich commit",
+      "description": "A payload commit reverted within ~60 s by 'ci: restore' / 'ci: cleanup' - checked across all history.",
+      "scope": "repo"
+    },
+    {
+      "id": "M2.5",
+      "module": 2,
+      "title": "Workflow run-number gaps",
+      "description": "Deleted workflow runs right after a suspicious commit (strongest signal), runs of payload commits and build-audit-* workflows.",
+      "scope": "repo"
+    },
+    {
+      "id": "M2.6",
+      "module": 2,
+      "title": "Fake 'success' statuses",
+      "description": "Success commit statuses created with GITHUB_TOKEN (github-actions[bot]) on suspicious commits.",
+      "scope": "repo"
+    },
+    {
+      "id": "M2.7",
+      "module": 2,
+      "title": "wfx-loot-<run_id> artifacts",
+      "description": "Workflow artifacts named wfx-loot-<run_id> (also expired ones).",
+      "scope": "repo"
+    },
+    {
+      "id": "M2.8",
+      "module": 2,
+      "title": "wfx- cache keys",
+      "description": "Actions cache entries whose key starts with wfx-.",
+      "scope": "repo"
+    },
+    {
+      "id": "M2.9",
+      "module": 2,
+      "title": "<!--WFX-BEGIN--> step summaries",
+      "description": "Step summaries / check-run output / job logs containing the WFX marker.",
+      "scope": "repo"
+    },
+    {
+      "id": "M2.10",
+      "module": 2,
+      "title": "Known payload commits",
+      "description": "A commit published as a campaign payload commit exists in this repository.",
+      "scope": "repo"
+    },
+    {
+      "id": "M3.1",
+      "module": 3,
+      "title": "Payload file names",
+      "description": ".ci-[a-z0-9]{6}.sh or .github/workflows/build-audit-[a-z0-9]{6}.yml in the tree or anywhere in history.",
+      "scope": "repo"
+    },
+    {
+      "id": "M3.2",
+      "module": 3,
+      "title": "Payload SHA-256",
+      "description": "A file whose SHA-256 equals a known payload hash.",
+      "scope": "repo"
+    },
+    {
+      "id": "M3.3",
+      "module": 3,
+      "title": "Payload build IDs",
+      "description": "Build identifiers 7e98da49 (v1), 5d493fb2 (v2), 500cecaa (v3), ed88e342 (v4), 986335a4 (v5).",
+      "scope": "repo"
+    },
+    {
+      "id": "M3.4",
+      "module": 3,
+      "title": "Payload strings",
+      "description": "WF_CALLBACK, WF_CTOKEN, WF_SECRETS, WF_VARS, b42d70a7aab9140ca19e8249.",
+      "scope": "repo"
+    },
+    {
+      "id": "M3.5",
+      "module": 3,
+      "title": "toJSON(secrets) / toJSON(vars)",
+      "description": "Workflows serialising every secret or variable at once.",
+      "scope": "repo"
+    },
+    {
+      "id": "M3.6",
+      "module": 3,
+      "title": "Runtime token exposure",
+      "description": "Workflows or scripts reading ACTIONS_RUNTIME_TOKEN / ACTIONS_ID_TOKEN_REQUEST_TOKEN.",
+      "scope": "repo"
+    },
+    {
+      "id": "M3.7",
+      "module": 3,
+      "title": "Lifecycle hooks / appended script lines",
+      "description": "package.json preinstall/install/postinstall hooks or appended script lines that run .ci-*.sh.",
+      "scope": "repo"
+    },
+    {
+      "id": "M3.8",
+      "module": 3,
+      "title": "Runner.Worker memory scraping",
+      "description": "Reads of /proc/*/mem or /proc/*/maps aimed at the Runner.Worker process.",
+      "scope": "repo"
+    },
+    {
+      "id": "M3.9",
+      "module": 3,
+      "title": "Injected step names",
+      "description": "Workflow steps named like the injected ones ('Pass runtime', 'Restore cache j632').",
+      "scope": "repo"
+    },
+    {
+      "id": "M4.1",
+      "module": 4,
+      "title": "Campaign C2 endpoints in code",
+      "description": "194.150.166[.]244, 18.143.168[.]96, 153.75.82[.]159 (port 8080, /exfil), 127.0.0[.]1:1 in workflows, scripts or history.",
+      "scope": "repo"
+    },
+    {
+      "id": "M4.2",
+      "module": 4,
+      "title": "Generic exfiltration pattern",
+      "description": "Raw IP on port 8080, or a POST of a gzip tarball to /exfil.",
+      "scope": "repo"
+    },
+    {
+      "id": "M4.3",
+      "module": 4,
+      "title": "Runner egress to C2",
+      "description": "Egress / firewall / proxy logs showing connections to campaign endpoints or the exfil pattern.",
+      "scope": "env"
+    },
+    {
+      "id": "M5.1",
+      "module": 5,
+      "title": "Campaign Telegram chat ID",
+      "description": "Chat -1004340163187 in code, history or egress logs.",
+      "scope": "repo"
+    },
+    {
+      "id": "M5.2",
+      "module": 5,
+      "title": "Telegram API calls in CI",
+      "description": "api.telegram[.]org, /bot<token>/sendDocument|sendMessage|sendPhoto, t[.]me/, core.telegram[.]org.",
+      "scope": "repo"
+    },
+    {
+      "id": "M5.3",
+      "module": 5,
+      "title": "Telegram bot tokens",
+      "description": "Bot-token pattern (masked to first/last 4); unknown bot -> HIGH.",
+      "scope": "repo"
+    },
+    {
+      "id": "M5.4",
+      "module": 5,
+      "title": "Chat-ID pattern near Telegram calls",
+      "description": "-100xxxxxxxxxx chat IDs close to a Telegram call.",
+      "scope": "repo"
+    },
+    {
+      "id": "M5.5",
+      "module": 5,
+      "title": "Telegram credential variables",
+      "description": "TG_TOKEN, TELEGRAM_BOT_TOKEN, BOT_TOKEN, CHAT_ID used in CI code.",
+      "scope": "repo"
+    },
+    {
+      "id": "M5.6",
+      "module": 5,
+      "title": "Multipart document upload",
+      "description": "-F document=@*.tar.gz and similar multipart uploads.",
+      "scope": "repo"
+    },
+    {
+      "id": "M5.7",
+      "module": 5,
+      "title": "Runner egress to Telegram",
+      "description": "Egress logs showing Telegram hosts or Telegram IP ranges.",
+      "scope": "env"
+    },
+    {
+      "id": "M6.1",
+      "module": 6,
+      "title": "Packagist digitalelvis/neuronai-studio 3.14.3",
+      "description": "Compromised Packagist release in composer.lock / composer.json / vendor.",
+      "scope": "repo"
+    },
+    {
+      "id": "M6.2",
+      "module": 6,
+      "title": "Go onuragtas/docker-env v1.0.278 / v1.0.280",
+      "description": "Compromised Go module versions in go.sum / go.mod.",
+      "scope": "repo"
+    },
+    {
+      "id": "M6.3",
+      "module": 6,
+      "title": "IOC packages in lockfiles",
+      "description": "package-lock, yarn.lock, pnpm-lock, composer.lock, go.sum checked against every package IOC.",
+      "scope": "repo"
+    },
+    {
+      "id": "M6.4",
+      "module": 6,
+      "title": "Packages published in the window by implicated maintainers",
+      "description": "Dependencies released since the window start by maintainers tied to Module 1/2 hits (opt-in registry lookups).",
+      "scope": "repo"
+    },
+    {
+      "id": "M6.5",
+      "module": 6,
+      "title": "New install scripts in dependencies",
+      "description": "Dependencies that gained lifecycle (install) scripts since the window start.",
+      "scope": "repo"
+    },
+    {
+      "id": "M7.1",
+      "module": 7,
+      "title": "AWS access keys created",
+      "description": "CreateAccessKey (and other IAM persistence) since the window; IAM keys created on/after the window start.",
+      "scope": "env"
+    },
+    {
+      "id": "M7.2",
+      "module": 7,
+      "title": "AWS trust-policy backdoors",
+      "description": "UpdateAssumeRolePolicy events; trust policies with Principal {\"AWS\": \"*\"}.",
+      "scope": "env"
+    },
+    {
+      "id": "M7.3",
+      "module": 7,
+      "title": "AWS AssumeRoleWithWebIdentity from GitHub OIDC",
+      "description": "Role assumptions by GitHub OIDC tokens of flagged or foreign repositories.",
+      "scope": "env"
+    },
+    {
+      "id": "M7.4",
+      "module": 7,
+      "title": "Entra federated credentials wfx-ci-*",
+      "description": "Federated identity credentials named wfx-ci-* (or new GitHub-issuer credentials).",
+      "scope": "env"
+    },
+    {
+      "id": "M7.5",
+      "module": 7,
+      "title": "Azure CLI refresh-token reuse",
+      "description": "Azure CLI non-interactive sign-ins from unusual / runner / IOC IPs.",
+      "scope": "env"
+    },
+    {
+      "id": "M7.6",
+      "module": 7,
+      "title": "GCP GenerateAccessToken from GitHub OIDC",
+      "description": "Service-account token minting by GitHub OIDC principals of flagged or foreign repositories.",
+      "scope": "env"
+    },
+    {
+      "id": "M7.7",
+      "module": 7,
+      "title": "Vault logins / K8s token reviews from runners",
+      "description": "Vault auth and Kubernetes TokenReview/TokenRequest calls from runner or IOC IPs.",
+      "scope": "env"
+    },
+    {
+      "id": "M8.1",
+      "module": 8,
+      "title": "Reachable secrets and variables",
+      "description": "Repository, organisation and environment secrets/variables reachable by workflows.",
+      "scope": "repo"
+    },
+    {
+      "id": "M8.2",
+      "module": 8,
+      "title": "GITHUB_TOKEN permissions",
+      "description": "Default workflow token permissions and write-all workflows.",
+      "scope": "repo"
+    },
+    {
+      "id": "M8.3",
+      "module": 8,
+      "title": "OIDC trust",
+      "description": "Workflows that can mint OIDC tokens and cloud roles that trust this repository.",
+      "scope": "repo"
+    },
+    {
+      "id": "M8.4",
+      "module": 8,
+      "title": "Credential classes reachable",
+      "description": "Cloud, Docker/K8s/Vault/Terraform, npm/PyPI/Packagist/crates, SSH/GPG and AI (OpenAI, Anthropic, Gemini, Hugging Face, Cursor, Copilot) credentials.",
+      "scope": "repo"
+    },
+    {
+      "id": "M8.5",
+      "module": 8,
+      "title": "Re-compromised (v1/v2 and v5)",
+      "description": "Hit by v1/v2 and again by v5: rotated secrets were stolen again.",
+      "scope": "repo"
+    },
+    {
+      "id": "M9.1",
+      "module": 9,
+      "title": "Secrets funnelled into one variable",
+      "description": "Many secrets concatenated into a single env var or input.",
+      "scope": "repo"
+    },
+    {
+      "id": "M9.2",
+      "module": 9,
+      "title": "Environment / credential archiving",
+      "description": "env | gzip, base64 of the environment, tar czf of $HOME, ~/.aws, ~/.kube, ~/.config/gcloud.",
+      "scope": "repo"
+    },
+    {
+      "id": "M9.3",
+      "module": 9,
+      "title": "Add -> revert within seconds",
+      "description": "Changes reverted within seconds under other commit messages.",
+      "scope": "repo"
+    },
+    {
+      "id": "M9.4",
+      "module": 9,
+      "title": "Docs-only probe PR bursts",
+      "description": "Bursts of docs-only pull requests from many accounts.",
+      "scope": "repo"
+    },
+    {
+      "id": "M9.5",
+      "module": 9,
+      "title": "pull_request_target checking out PR head",
+      "description": "Privileged pull_request_target workflows that check out untrusted PR code.",
+      "scope": "repo"
+    },
+    {
+      "id": "M9.6",
+      "module": 9,
+      "title": "Direct pushes outside normal hours",
+      "description": "Admin/bot direct pushes or force pushes to the default branch outside working hours.",
+      "scope": "repo"
+    },
+    {
+      "id": "M9.7",
+      "module": 9,
+      "title": "New deploy keys, webhooks, GitHub Apps",
+      "description": "Deploy keys, webhooks or app installations created since the window start.",
+      "scope": "repo"
+    },
+    {
+      "id": "M9.8",
+      "module": 9,
+      "title": "Classic PAT / gh CLI token from new IPs",
+      "description": "Classic PATs or gh CLI OAuth tokens used from IPs/ASNs not seen before the window.",
+      "scope": "env"
+    }
+  ],
+  "repos": [],
+  "environment": {
+    "verdict": "CLEAN",
+    "counts": {
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "info": 0
+    },
+    "checklist": [
+      {
+        "id": "M4.3",
+        "module": 4,
+        "title": "Runner egress to C2",
+        "status": "na",
+        "severity": null,
+        "findings": 0,
+        "note": "no matching log export supplied (--logs / --cloudtrail / ...)"
+      },
+      {
+        "id": "M5.7",
+        "module": 5,
+        "title": "Runner egress to Telegram",
+        "status": "na",
+        "severity": null,
+        "findings": 0,
+        "note": "no matching log export supplied (--logs / --cloudtrail / ...)"
+      },
+      {
+        "id": "M7.1",
+        "module": 7,
+        "title": "AWS access keys created",
+        "status": "na",
+        "severity": null,
+        "findings": 0,
+        "note": "no matching log export supplied (--logs / --cloudtrail / ...)"
+      },
+      {
+        "id": "M7.2",
+        "module": 7,
+        "title": "AWS trust-policy backdoors",
+        "status": "na",
+        "severity": null,
+        "findings": 0,
+        "note": "no matching log export supplied (--logs / --cloudtrail / ...)"
+      },
+      {
+        "id": "M7.3",
+        "module": 7,
+        "title": "AWS AssumeRoleWithWebIdentity from GitHub OIDC",
+        "status": "na",
+        "severity": null,
+        "findings": 0,
+        "note": "no matching log export supplied (--logs / --cloudtrail / ...)"
+      },
+      {
+        "id": "M7.4",
+        "module": 7,
+        "title": "Entra federated credentials wfx-ci-*",
+        "status": "na",
+        "severity": null,
+        "findings": 0,
+        "note": "no matching log export supplied (--logs / --cloudtrail / ...)"
+      },
+      {
+        "id": "M7.5",
+        "module": 7,
+        "title": "Azure CLI refresh-token reuse",
+        "status": "na",
+        "severity": null,
+        "findings": 0,
+        "note": "no matching log export supplied (--logs / --cloudtrail / ...)"
+      },
+      {
+        "id": "M7.6",
+        "module": 7,
+        "title": "GCP GenerateAccessToken from GitHub OIDC",
+        "status": "na",
+        "severity": null,
+        "findings": 0,
+        "note": "no matching log export supplied (--logs / --cloudtrail / ...)"
+      },
+      {
+        "id": "M7.7",
+        "module": 7,
+        "title": "Vault logins / K8s token reviews from runners",
+        "status": "na",
+        "severity": null,
+        "findings": 0,
+        "note": "no matching log export supplied (--logs / --cloudtrail / ...)"
+      },
+      {
+        "id": "M9.8",
+        "module": 9,
+        "title": "Classic PAT / gh CLI token from new IPs",
+        "status": "na",
+        "severity": null,
+        "findings": 0,
+        "note": "no matching log export supplied (--logs / --cloudtrail / ...)"
+      }
+    ],
+    "findings": [],
+    "sources": [],
+    "errors": []
+  },
+  "playbook": [
+    {
+      "step": 1,
+      "title": "Lock accounts",
+      "status": "clear",
+      "items": [],
+      "guidance": [
+        "Suspend or block the bot/user accounts above and any account that opened probe PRs; revoke their sessions, PATs, SSH keys and OAuth/GitHub App authorisations.",
+        "Rotate the credentials of compromised bot accounts (e.g. release bots) before re-enabling them."
+      ]
+    },
+    {
+      "step": 2,
+      "title": "Rotate every reachable secret",
+      "status": "clear",
+      "items": [],
+      "guidance": [
+        "Rotate repository, organisation and environment secrets reachable by the flagged repositories; re-compromised repositories first, and only after steps 3-4.",
+        "Revoke cloud keys, registry tokens (npm/PyPI/Packagist/crates/Docker), SSH/GPG keys and AI API keys (OpenAI, Anthropic, Gemini, Hugging Face, Cursor, Copilot) - not just the GitHub copies."
+      ]
+    },
+    {
+      "step": 3,
+      "title": "Remove cloud persistence",
+      "status": "clear",
+      "items": [],
+      "guidance": [
+        "Delete IAM access keys/users and revert trust policies created in the window; remove wfx-ci-* federated credentials; revoke Azure CLI refresh tokens (revoke sessions).",
+        "Review GCP service-account keys/token grants, Vault roles and Kubernetes service-account tokens used from runner or C2 addresses."
+      ]
+    },
+    {
+      "step": 4,
+      "title": "Close probe PRs, delete branches, verify reverts",
+      "status": "clear",
+      "items": [],
+      "guidance": [
+        "Close probe PRs and delete wfx-docs / chore/xxxxxxxx / ci-check-NNNN branches (the activity log keeps the evidence).",
+        "For every sandwich commit confirm the revert is exact; delete loot artifacts and wfx- caches after capturing evidence (never download loot on a workstation)."
+      ]
+    },
+    {
+      "step": 5,
+      "title": "Remove bad package versions",
+      "status": "clear",
+      "items": [],
+      "guidance": [
+        "Remove digitalelvis/neuronai-studio 3.14.3 (treat any machine that installed it as compromised) and move off onuragtas/docker-env v1.0.278/v1.0.280.",
+        "Regenerate lockfiles from known-good versions and install with lifecycle scripts disabled until reviewed."
+      ]
+    }
+  ],
+  "hardening_guide": [
+    {
+      "id": "H1",
+      "title": "CODEOWNERS on .github/workflows/**",
+      "how": "Add `/.github/workflows/ @your-org/security` (and `/.github/actions/`) to .github/CODEOWNERS and enable 'Require review from Code Owners'."
+    },
+    {
+      "id": "H2",
+      "title": "Block direct pushes - admins included",
+      "how": "Default-branch ruleset: require a pull request, block force pushes and deletions, and leave the bypass list empty (classic protection: enable 'Do not allow bypassing the above settings')."
+    },
+    {
+      "id": "H3",
+      "title": "Read-only GITHUB_TOKEN",
+      "how": "Settings -> Actions -> Workflow permissions: 'Read repository contents'. Start every workflow with `permissions: {}` or `contents: read` and grant per job."
+    },
+    {
+      "id": "H4",
+      "title": "Required checks from a specific App",
+      "how": "When adding required status checks, choose the expected source (e.g. the GitHub Actions app, id 15368) so a status forged with GITHUB_TOKEN cannot satisfy them."
+    },
+    {
+      "id": "H5",
+      "title": "Scoped OIDC",
+      "how": "Trust conditions must pin `token.actions.githubusercontent.com:sub` to `repo:<org>/<repo>:environment:<env>` or `...:ref:refs/heads/main` with StringEquals, plus `aud`; never `repo:<org>/*` or no sub."
+    },
+    {
+      "id": "H6",
+      "title": "npm ci --ignore-scripts",
+      "how": "`npm ci --ignore-scripts` (then `npm rebuild <pkg>` for the few that need it); `pnpm install --frozen-lockfile --ignore-scripts`; `yarn install --immutable --mode=skip-build`."
+    },
+    {
+      "id": "H7",
+      "title": "Pin actions by SHA",
+      "how": "Reference every third-party action by its full 40-character commit SHA with a version comment, and let Dependabot update them."
+    }
+  ],
+  "errors": [
+    "my-org: organisation checks failed - GitHub API 401 for /orgs/my-org/hooks: Requires authentication"
+  ]
+}

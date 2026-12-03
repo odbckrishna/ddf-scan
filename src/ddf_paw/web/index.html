@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#1f3a6b">
+  <meta name="application-name" content="DDF-Paw">
+  <meta name="apple-mobile-web-app-title" content="DDF-Paw">
+  <title>DDF-Paw · Sniffing out anomalies in your data</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/charts.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <!-- Shared SVG symbols: the paw logo (header, splash) and the bare paw print (mascot trail, badge). -->
+  <svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="paw-tile" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#3f8ef0"/>
+        <stop offset="1" stop-color="#1f3a6b"/>
+      </linearGradient>
+      <symbol id="paw" viewBox="0 0 32 32">
+        <path d="M16 15.6c-3.5 0-7 4.2-7 7.3 0 2.1 1.5 3.2 3.4 3.2 1.5 0 2.3-.8 3.6-.8s2.1.8 3.6.8c1.9 0 3.4-1.1 3.4-3.2 0-3.1-3.5-7.3-7-7.3z"/>
+        <ellipse cx="9.4" cy="13.8" rx="2.3" ry="2.9" transform="rotate(-22 9.4 13.8)"/>
+        <ellipse cx="13.5" cy="9.4" rx="2.4" ry="3.1" transform="rotate(-8 13.5 9.4)"/>
+        <ellipse cx="18.5" cy="9.4" rx="2.4" ry="3.1" transform="rotate(8 18.5 9.4)"/>
+        <ellipse cx="22.6" cy="13.8" rx="2.3" ry="2.9" transform="rotate(22 22.6 13.8)"/>
+      </symbol>
+      <symbol id="paw-logo" viewBox="0 0 32 32">
+        <rect width="32" height="32" rx="8" fill="url(#paw-tile)"/>
+        <use href="#paw" width="32" height="32" fill="#fff"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <header class="topbar">
+    <a class="brand" href="#/" aria-label="DDF-Paw home">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#paw-logo"/></svg>
+      <span class="brand-name">DDF-Paw</span>
+      <span class="brand-sep" aria-hidden="true"></span>
+      <span class="brand-sub">Repository Security Intelligence</span>
+    </a>
+    <div class="topbar-right" id="topbar-right"></div>
+  </header>
+  <main id="app" tabindex="-1">
+    <div class="splash" role="status" aria-label="Loading DDF-Paw">
+      <svg class="splash-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#paw-logo"/></svg>
+      <div class="splash-name">DDF-Paw</div>
+      <div class="splash-sub">Sniffing out anomalies in your data…</div>
+    </div>
+  </main>
+  <aside id="drawer" class="drawer" aria-hidden="true" aria-label="Finding details"></aside>
+  <div id="scrim" class="scrim" hidden></div>
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Home-screen mascot: inline SVG, animated with CSS keyframes only (see "Mascot" in app.css). -->
+  <template id="mascot-tpl">
+    <svg class="mascot" viewBox="0 0 330 340" width="330" height="340" role="img" focusable="false"
+         aria-label="DDF-Paw mascot: a German Shepherd in a white doctor's coat and police cap inspecting a red anomaly on a chart with a magnifying glass">
+      <defs>
+        <radialGradient id="m-stage" cx="50%" cy="46%" r="50%">
+          <stop offset="0" class="m-stage-a"/>
+          <stop offset=".78" class="m-stage-b"/>
+          <stop offset="1" class="m-stage-c"/>
+        </radialGradient>
+        <radialGradient id="m-glow-grad">
+          <stop offset="0" stop-color="#e5484d" stop-opacity=".55"/>
+          <stop offset="1" stop-color="#e5484d" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="m-glass" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#e8f2ff" stop-opacity=".55"/>
+          <stop offset="1" stop-color="#9cc4f5" stop-opacity=".25"/>
+        </linearGradient>
+      </defs>
+
+      <circle class="m-stage" cx="165" cy="172" r="152" fill="url(#m-stage)"/>
+
+      <g class="m-trail" fill="#22386b">
+        <use href="#paw" x="18" y="314" width="16" height="16" transform="rotate(-12 26 322)"/>
+        <use href="#paw" x="62" y="304" width="16" height="16" transform="rotate(8 70 312)"/>
+        <use href="#paw" x="106" y="318" width="16" height="16" transform="rotate(-10 114 326)"/>
+        <use href="#paw" x="150" y="308" width="16" height="16" transform="rotate(10 158 316)"/>
+        <use href="#paw" x="194" y="318" width="16" height="16" transform="rotate(-8 202 326)"/>
+        <use href="#paw" x="238" y="306" width="16" height="16" transform="rotate(12 246 314)"/>
+        <use href="#paw" x="282" y="316" width="16" height="16" transform="rotate(-10 290 324)"/>
+      </g>
+
+      <ellipse cx="132" cy="304" rx="78" ry="8" fill="#22386b" opacity=".14"/>
+
+      <!-- The anomaly: a mini line chart with one red glitch spike. -->
+      <g class="m-chart">
+        <rect x="190" y="64" width="98" height="66" rx="10" fill="#fff" stroke="#c9d6ea" stroke-width="1.5"/>
+        <path d="M200 88h78M200 106h78" stroke="#e3ebf6" stroke-width="1.2"/>
+        <polyline points="202,110 218,101 234,107" fill="none" stroke="#4f8fe6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <polyline points="234,107 258,80 274,104" fill="none" stroke="#e5484d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="202" cy="110" r="3.6" fill="#2fae7d"/>
+        <circle cx="218" cy="101" r="3.6" fill="#4f8fe6"/>
+        <circle cx="234" cy="107" r="3.6" fill="#2fae7d"/>
+        <circle cx="274" cy="104" r="3.6" fill="#4f8fe6"/>
+        <circle class="m-glow" cx="258" cy="80" r="15" fill="url(#m-glow-grad)"/>
+        <circle class="m-dot" cx="258" cy="80" r="5" fill="#e5484d" stroke="#fff" stroke-width="1.5"/>
+        <g class="m-bang">
+          <circle cx="258" cy="54" r="9" fill="#e5484d"/>
+          <path d="M258 49v6" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+          <circle cx="258" cy="59.6" r="1.5" fill="#fff"/>
+        </g>
+      </g>
+
+      <!-- The mascot. -->
+      <g class="m-dog" stroke="#1b2740" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round">
+        <g class="m-tail">
+          <path d="M102 252c-32 0-54-16-63-44-3-9 6-13 11-6 11 18 28 28 52 28z" fill="#2e241d"/>
+          <path d="M48 212c9 14 24 23 44 26" fill="none" stroke="#c98a4b" stroke-width="3"/>
+        </g>
+        <path d="M112 262v36M150 262v36" stroke="#1b2740" stroke-width="22"/>
+        <path d="M112 262v36M150 262v36" stroke="#c98a4b" stroke-width="17"/>
+        <ellipse cx="110" cy="302" rx="15" ry="7" fill="#c98a4b"/>
+        <ellipse cx="153" cy="302" rx="15" ry="7" fill="#c98a4b"/>
+        <path d="M104 300v4M110 300v5M116 300v4M147 300v4M153 300v5M159 300v4" stroke-width="1.6"/>
+        <path d="M111 130h38l3 32h-44z" fill="#c98a4b"/>
+
+
+        <!-- Doctor's coat. -->
+        <path d="M96 160q34-10 68 0l12 8c6 30 10 68 12 100q-58 12-116 0c2-32 6-70 12-100z" fill="#fbfdff"/>
+        <path d="M80 210c0 20-2 40-6 56M182 210c1 20 3 40 6 56" fill="none" stroke="#dfe7f3" stroke-width="3"/>
+        <path d="M112 157l18 38 18-38z" fill="#e0a86a"/>
+        <path d="M108 160l22 42 22-42M130 202v70" fill="none"/>
+        <circle cx="137" cy="216" r="2.6" fill="#cfd9e8" stroke-width="1.4"/>
+        <circle cx="137" cy="236" r="2.6" fill="#cfd9e8" stroke-width="1.4"/>
+        <circle cx="137" cy="256" r="2.6" fill="#cfd9e8" stroke-width="1.4"/>
+        <rect x="100" y="192" width="23" height="20" rx="3" fill="#eef3fa" stroke-width="2"/>
+        <use href="#paw" x="104.5" y="191" width="14" height="14" fill="#22386b" stroke="none"/>
+
+        <!-- Hanging arm (viewer's left). -->
+        <path d="M96 168c-10 20-15 42-15 64" fill="none" stroke="#1b2740" stroke-width="26"/>
+        <path d="M96 168c-10 20-15 42-15 64" fill="none" stroke="#fbfdff" stroke-width="20.5"/>
+        <path d="M71 226h20" stroke="#dfe7f3" stroke-width="3"/>
+        <circle cx="81" cy="242" r="10" fill="#c98a4b"/>
+        <path d="M75 246q6 3 12 0" fill="none" stroke-width="1.6"/>
+
+        <!-- Raised upper arm (viewer's right). -->
+        <path d="M168 170c22 8 44 20 64 28" fill="none" stroke="#1b2740" stroke-width="26"/>
+        <path d="M168 170c22 8 44 20 64 28" fill="none" stroke="#fbfdff" stroke-width="20.5"/>
+
+        <!-- Head (tilts on hover). -->
+        <g class="m-head">
+         <g transform="translate(0 6)">
+          <g class="m-ear-l">
+            <path d="M94 76l-8-56 38 40z" fill="#2e241d"/>
+            <path d="M97 62l-4-30 20 24z" fill="#d79b78" stroke="none"/>
+          </g>
+          <g class="m-ear-r">
+            <path d="M134 58l34-40 2 54z" fill="#2e241d"/>
+            <path d="M142 58l23-28 1 34z" fill="#d79b78" stroke="none"/>
+          </g>
+          <ellipse cx="128" cy="100" rx="42" ry="37" fill="#c98a4b"/>
+          <path d="M103 108c6 16 24 24 44 16-6-10-24-16-44-16z" fill="#e0a86a" stroke="none"/>
+          <path d="M146 112c10 14 26 16 36 6" fill="#e0a86a"/>
+          <path d="M146 96c14-9 32-8 42 2 3 9-3 16-14 18-12 2-24 0-30-6z" fill="#2e241d"/>
+          <ellipse cx="185" cy="99" rx="6.4" ry="4.8" fill="#111" stroke="none"/>
+          <ellipse cx="183.4" cy="97.4" rx="1.6" ry="1.1" fill="#fff" stroke="none"/>
+          <path d="M162 121q8 5 16-2" fill="none" stroke-width="2"/>
+          <ellipse cx="132" cy="98" rx="6.6" ry="7.4" fill="#fff" stroke-width="2"/>
+          <circle cx="134.6" cy="99" r="3.8" fill="#1b2740" stroke="none"/>
+          <circle cx="135.9" cy="97.3" r="1.2" fill="#fff" stroke="none"/>
+          <ellipse cx="153" cy="97" rx="5.2" ry="6.2" fill="#fff" stroke-width="2"/>
+          <circle cx="155.2" cy="98" r="3.1" fill="#1b2740" stroke="none"/>
+          <circle cx="156.2" cy="96.6" r="1" fill="#fff" stroke="none"/>
+          <path d="M124 86q8-4 15 0" fill="none" stroke="#2e241d" stroke-width="3"/>
+          <path d="M147 82q6-8 13-2" fill="none" stroke="#2e241d" stroke-width="3"/>
+          <!-- Police cap. -->
+          <path d="M88 76c-2-24 22-38 44-38 24 0 42 12 40 34z" fill="#22386b"/>
+          <path d="M88 74l84-2 1 10-84 3z" fill="#172a52"/>
+          <path d="M146 80c14-2 28 0 36 5-11 2-24 1-37-1z" fill="#141b2b"/>
+          <path d="M134 48l7 3.4v5.2c0 4.4-3 6.8-7 8-4-1.2-7-3.6-7-8v-5.2z" fill="#e8b53c" stroke="#9a7419" stroke-width="1.3"/>
+          <circle cx="134" cy="56.5" r="1.8" fill="#fff4cf" stroke="none"/>
+         </g>
+        </g>
+
+        <!-- Forearm + magnifying glass: sweeps around the elbow. -->
+        <g class="m-arm">
+          <path d="M232 198l1-44" fill="none" stroke="#1b2740" stroke-width="24"/>
+          <path d="M232 198l1-44" fill="none" stroke="#fbfdff" stroke-width="18.5"/>
+          <path d="M224 160h18" stroke="#dfe7f3" stroke-width="3"/>
+          <path d="M233 140l-1 -20" stroke="#5a4334" stroke-width="7"/>
+          <circle cx="233" cy="146" r="10" fill="#c98a4b"/>
+          <path d="M226 141q7 4 14 0" fill="none" stroke-width="1.6"/>
+          <circle cx="232" cy="96" r="24" fill="url(#m-glass)" stroke="#22386b" stroke-width="6"/>
+          <path d="M218 88a16 16 0 0 1 12-10" fill="none" stroke="#fff" stroke-width="3" opacity=".8"/>
+        </g>
+      </g>
+    </svg>
+  </template>
+</body>
+</html>

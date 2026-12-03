@@ -1,0 +1,26 @@
+services:
+  ddf-paw:
+    build: .
+    image: ddf-paw:0.1.0
+    ports:
+      - "8080:8080"
+    environment:
+      # Code (Read) scope. Add "Read audit log" to enable the audit-trail check.
+      AZURE_DEVOPS_PAT: ${AZURE_DEVOPS_PAT:-}
+      # Organizations offered in the home-screen browser (empty = discover from the PAT).
+      DDF_AZURE_ORGS: ${DDF_AZURE_ORGS:-}
+      # Hosts that may be scanned (SSRF guard). Add your Azure DevOps Server host for on-prem.
+      DDF_ALLOWED_HOSTS: ${DDF_ALLOWED_HOSTS:-dev.azure.com,*.visualstudio.com}
+      # Optional "user:password" to put the UI/API behind HTTP Basic auth.
+      DDF_BASIC_AUTH: ${DDF_BASIC_AUTH:-}
+    volumes:
+      - ddf-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  ddf-data:
