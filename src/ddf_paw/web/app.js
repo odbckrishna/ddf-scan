@@ -270,12 +270,19 @@
   }
 
   let toastTimer = null;
-  function toast(msg) {
+  function toast(msg, ms) {
     const t = document.getElementById("toast");
     t.textContent = msg;
     t.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+    toastTimer = setTimeout(() => { t.hidden = true; }, ms || 2600);
+  }
+
+  // Sign-in state changed (sign-out, `az login` done): refresh the top bar and the home screen.
+  async function reloadMeta() {
+    try { state.meta = await api("/api/meta"); } catch (_) { /* keep the old state */ }
+    renderTopbar();
+    if (!state.scanId && !state.batchId) { state.browse = null; rerender(); }
   }
 
   // ================================================================== theme & top bar
@@ -294,17 +301,28 @@
     const m = state.meta || {};
     const dark = document.documentElement.getAttribute("data-theme") === "dark";
     const auth = m.azure_authenticated;
-    put(right, 
+    const cli = m.azure_cli || {};
+    const viaCli = cli.enabled && cli.in_use;  // no browser sign-in: the server uses `az login`
+    const howTo = "Not connected to Azure DevOps, so only public projects are visible. Run `az login`, then restart DDF-Paw with: uv run ddf-paw serve --azure-cli";
+    put(right,
       h("span", { class: "pill", title: "Analysis runs on this server; Microsoft Entra is contacted only for sign-in." }, icon("lock"), "Local analysis · no AI calls"),
-      h("span", { class: "pill", title: auth ? "Signed in with Microsoft Entra ID" : "Microsoft Entra sign-in is required for private repositories" },
-        h("span", { class: "dot " + (auth ? "on" : "off") }), auth ? "Microsoft signed in" : "Microsoft not signed in"),
+      viaCli
+        ? h("span", { class: "pill", title: cli.signed_in ? "Azure DevOps requests use your Azure CLI sign-in (az login)" : cli.error },
+          h("span", { class: "dot " + (cli.signed_in ? "on" : "off") }), cli.signed_in ? "Azure DevOps · " + (cli.account || "Azure CLI") : "Azure CLI not signed in")
+        : h("span", { class: "pill", title: auth ? "Signed in with Microsoft Entra ID" : m.azure_sso_configured ? "Microsoft Entra sign-in is required for private repositories" : howTo },
+          h("span", { class: "dot " + (auth ? "on" : "off") }), auth ? "Microsoft signed in" : m.azure_sso_configured ? "Microsoft not signed in" : "Azure DevOps not connected"),
       m.azure_sso_configured
-        ? auth
-          ? h("button", { class: "btn ghost sm", onclick: () => { clearAzureAuth(); renderTopbar(); toast("Signed out."); } }, "Sign out")
+        ? auth && !viaCli
+          ? h("button", { class: "btn ghost sm", onclick: () => { clearAzureAuth(); reloadMeta(); toast("Signed out."); } }, "Sign out")
           : h("button", { class: "btn primary sm", onclick: async () => {
             try { await beginAzureSignIn(); } catch (error) { toast(error.message); }
           } }, "Sign in")
-        : h("span", { class: "pill", title: "Set DDF_AZURE_CLIENT_ID to enable Microsoft Entra sign-in" }, "SSO not configured"),
+        : cli.enabled
+          ? (cli.signed_in ? null : h("button", { class: "btn primary sm", title: cli.error, onclick: async () => {
+            await reloadMeta();
+            toast(state.meta && state.meta.azure_cli && state.meta.azure_cli.signed_in ? "Connected with your Azure CLI sign-in." : "Still not signed in: run az login in a terminal.");
+          } }, "Check again"))
+          : h("button", { class: "btn ghost sm", title: howTo, onclick: () => toast(howTo, 9000) }, "How to connect"),
       h("button", {
         class: "btn ghost icon-only", "aria-label": dark ? "Switch to light theme" : "Switch to dark theme", title: "Toggle theme",
         onclick: () => { applyTheme(dark ? "light" : "dark"); renderTopbar(); rerender(); },
@@ -356,19 +374,31 @@
   function renderHome() {
     document.title = "DDF-Paw · Sniffing out anomalies in your data";
     const browseOk = !!(state.meta && state.meta.azure_browse && state.meta.azure_browse.enabled);
+    const modes = [
+      browseOk ? ["browse", "Browse Azure DevOps", "building"] : null,
+      ["url", "Paste a repository URL", "git"],
+      ["local", "Local folder", "folder"],
+    ].filter(Boolean);
+    const known = (key) => modes.some(([k]) => k === key);
     if (!state.homeMode) {
       let saved = null;
       try { saved = localStorage.getItem("ddf-mode"); } catch (_) { /* ignore */ }
-      state.homeMode = browseOk && saved !== "url" ? "browse" : "url";
+      state.homeMode = known(saved) ? saved : modes[0][0];
     }
-    if (!browseOk) state.homeMode = "url";
+    if (!known(state.homeMode)) state.homeMode = modes[0][0];
     const mode = state.homeMode;
 
-    const tabs = browseOk ? h("div", { class: "mode-tabs", role: "tablist", "aria-label": "How to choose repositories" },
-      [["browse", "Browse Azure DevOps", "building"], ["url", "Paste a repository URL", "git"]].map(([key, label, ic]) => h("button", {
+    const tabs = h("div", { class: "mode-tabs", role: "tablist", "aria-label": "What to scan" },
+      modes.map(([key, label, ic]) => h("button", {
         type: "button", role: "tab", "aria-selected": String(mode === key),
         onclick: () => { if (state.homeMode === key) return; state.homeMode = key; try { localStorage.setItem("ddf-mode", key); } catch (_) { /* ignore */ } renderHome(); },
-      }, icon(ic), label))) : null;
+      }, icon(ic), label)));
+    const ledes = {
+      browse: `Pick repositories straight from your Azure DevOps organization. DDF-Paw mirrors every branch, replays the push log and pull requests, runs ${state.meta ? state.meta.checks : "40+"} validations including the WFX Loot threat pack, and consolidates the results — entirely on this server.`,
+      url: `Paste a repository URL. DDF-Paw mirrors every branch, replays the push log and pull requests, and runs ${state.meta ? state.meta.checks : "40+"} validations including the WFX Loot threat pack — entirely on this server.`,
+      local: "Enter the location of a folder on the machine running DDF-Paw. A git repository is scanned with every branch and its history; any other folder as a snapshot of its current files. The folder is only read, never changed.",
+    };
+    const panels = { browse: browsePanel, url: urlPanel, local: localPanel };
 
     const caps = [
       ["branch", "Branch forensics", "Every branch tracked — feature, release, user. Deleted branches, force pushes, look-alike names, stale and unreviewed work."],
@@ -381,23 +411,20 @@
     const batches = h("div", { class: "recent card", hidden: true }, h("div", { class: "card-head" }, h("div", {}, h("h2", { class: "card-title" }, "Consolidated reports"), h("p", { class: "card-sub" }, "Multi-repository scans"))), h("div", { class: "card-body" }));
     const recent = h("div", { class: "recent card" }, h("div", { class: "card-head" }, h("div", {}, h("h2", { class: "card-title" }, "Recent scans"), h("p", { class: "card-sub" }, "Single repositories · stored locally on this server"))), h("div", { class: "card-body" }, h("div", { class: "empty" }, "Loading…")));
 
-    const checks = state.meta ? state.meta.checks : "40+";
     put(app,
       h("section", { class: "hero" },
         mascot(),
         h("h1", { class: "hero-title" }, "DDF-Paw"),
         h("p", { class: "tagline" }, "Sniffing out anomalies in your data"),
-        h("p", { class: "lede" }, mode === "browse"
-          ? `Pick repositories straight from your Azure DevOps organization. DDF-Paw mirrors every branch, replays the push log and pull requests, runs ${checks} validations including the WFX Loot threat pack, and consolidates the results — entirely on this server.`
-          : `Paste a repository URL. DDF-Paw mirrors every branch, replays the push log and pull requests, and runs ${checks} validations including the WFX Loot threat pack — entirely on this server.`),
+        h("p", { class: "lede" }, ledes[mode]),
         tabs,
-        mode === "browse" ? browsePanel() : urlPanel(),
+        panels[mode](),
       ),
       h("section", { class: "caps" }, caps.map(([ic, title, text], i) => h("div", { class: "cap card" + (i === 5 ? " threat" : "") }, h("div", { class: "cap-icon" }, icon(ic)), h("div", {}, h("h3", {}, title), h("p", {}, text))))),
       batches,
       recent,
     );
-    if (mode === "url") { const inp = app.querySelector(".scan-input"); if (inp) inp.focus(); }
+    if (mode === "url" || mode === "local") { const inp = app.querySelector(".scan-input:not([disabled])"); if (inp) inp.focus(); }
     loadBatches(batches);
     loadRecent(recent.querySelector(".card-body"));
   }
@@ -444,6 +471,77 @@
     }, h("div", { class: "scan-row" }, h("label", { class: "scan-input-wrap" }, icon("git"), input), btn));
     return [form, err,
       h("div", { class: "form-hint" }, "Formats:", EXAMPLES.map((ex) => h("button", { type: "button", class: "chip-btn", onclick: () => { input.value = ex; input.focus(); } }, ex)))];
+  }
+
+  // A folder on the machine running DDF-Paw (server setting DDF_ALLOW_LOCAL / `serve --allow-local`).
+  const LOCAL_RECENT = "ddf-local-recent";
+  function recentFolders() {
+    try { const v = JSON.parse(localStorage.getItem(LOCAL_RECENT) || "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 6) : []; } catch (_) { return []; }
+  }
+  function rememberFolder(path) {
+    const list = [path, ...recentFolders().filter((p) => p !== path)].slice(0, 6);
+    try { localStorage.setItem(LOCAL_RECENT, JSON.stringify(list)); } catch (_) { /* ignore */ }
+  }
+
+  async function scanFolder(path) {
+    const res = await api("/api/scans", { method: "POST", body: JSON.stringify({ path }) });
+    rememberFolder(path);
+    if (res.warning) toast(res.warning);
+    state.tab = "overview";
+    location.hash = "#/scan/" + res.id;
+  }
+
+  function localPanel() {
+    const lf = (state.meta && state.meta.local_folders) || {};
+    const on = !!lf.enabled;
+    const example = lf.windows ? "C:\\code\\my-repo" : "/home/me/code/my-repo";
+    const input = h("input", {
+      class: "scan-input", type: "text", name: "path", required: true, autocomplete: "off", spellcheck: "false",
+      placeholder: example, "aria-label": "Folder path", disabled: !on,
+    });
+    const err = h("div", { class: "form-error", role: "alert", hidden: true });
+    const btn = h("button", { class: "btn primary", type: "submit", disabled: !on }, icon("shieldCheck"), "Scan folder");
+    const form = h("form", {
+      class: "scan-form card", novalidate: true,
+      onsubmit: async (e) => {
+        e.preventDefault();
+        if (!on) return;
+        err.hidden = true;
+        const path = input.value.trim();
+        if (!path) { put(err, icon("alert"), "Enter the full path of a folder."); err.hidden = false; input.focus(); return; }
+        btn.disabled = true;
+        put(btn, icon("refresh"), "Starting…");
+        try {
+          await scanFolder(path);
+        } catch (ex) {
+          put(err, icon("alert"), ex.message);
+          err.hidden = false;
+          btn.disabled = false;
+          put(btn, icon("shieldCheck"), "Scan folder");
+        }
+      },
+    }, h("div", { class: "scan-row" }, h("label", { class: "scan-input-wrap" }, icon("folder"), input), btn));
+    if (!on) {
+      return [form,
+        h("div", { class: "local-off" }, icon("info"), h("div", {},
+          h("b", {}, "Local folder scanning is turned off on this server."),
+          h("p", {}, "It lets anyone who can open this page read folders on the server, so it is opt-in. Restart DDF-Paw with ",
+            h("code", {}, "uv run ddf-paw serve --allow-local"), " (or set ", h("code", {}, "DDF_ALLOW_LOCAL=1"),
+            "; add ", h("code", {}, "DDF_LOCAL_ROOTS"), " to limit which folders), then reload this page.")))];
+    }
+    const pick = (p) => { input.value = p; input.focus(); };
+    const recent = recentFolders();
+    return [form, err,
+      lf.roots && lf.roots.length
+        ? h("div", { class: "form-hint" }, "Allowed folders:", lf.roots.map((p) => h("button", { type: "button", class: "chip-btn", onclick: () => pick(p) }, p)))
+        : null,
+      recent.length
+        ? h("div", { class: "form-hint" }, "Recent:", recent.map((p) => h("button", { type: "button", class: "chip-btn", title: "Use this folder", onclick: () => pick(p) }, p)))
+        : null,
+      h("div", { class: "form-hint" }, lf.windows
+        ? "Tip: in File Explorer, Shift + right-click the folder → Copy as path, then paste it here."
+        : "Tip: run pwd in the folder and paste the result here."),
+    ];
   }
 
   // ------------------------------------------------------------------ dropdown with search and checkboxes
@@ -812,12 +910,20 @@
       ))))));
   }
 
+  // Local folder scans: file:///C:/code/my%20repo is shown as C:/code/my repo with Windows separators.
+  function shownUrl(u) {
+    if (!/^file:\/\//i.test(u || "")) return u;
+    let p = u.slice(7);
+    try { p = decodeURIComponent(p); } catch (_) { /* keep as is */ }
+    return /^\/[A-Za-z]:/.test(p) ? p.slice(1).replace(/\//g, "\\") : p;
+  }
+
   async function loadRecent(body) {
     let scans = [];
     try { scans = (await api("/api/scans?limit=20&standalone=1")).scans; } catch (_) { /* ignore */ }
     if (!scans.length) { put(body, h("div", { class: "empty" }, icon("search"), "No single-repository scans yet.")); return; }
     const rows = scans.map((s) => h("tr", { class: "clickable", onclick: () => { state.tab = "overview"; location.hash = "#/scan/" + s.id; } },
-      h("td", {}, h("div", { class: "cell-title" }, s.display_name || s.url), h("div", { class: "cell-sub mono" }, s.url)),
+      h("td", {}, h("div", { class: "cell-title" }, s.provider === "local" || s.provider === "folder" ? [icon("folder"), " "] : null, s.display_name || s.url), h("div", { class: "cell-sub mono" }, shownUrl(s.url))),
       h("td", { class: "nowrap" }, s.grade ? h("span", { class: "nowrap" }, h("span", { class: "grade " + s.grade }, s.grade), " ", h("span", { class: "muted num" }, String(s.score))) : "—"),
       h("td", {}, s.totals ? h("div", { class: "inline" }, minibar(s.totals), h("span", { class: "num muted" }, n(sum4(s.totals)))) : "—"),
       h("td", {}, runStatus(s)),
@@ -888,7 +994,8 @@
 
   async function rescan(url) {
     try {
-      const res = await api("/api/scans", { method: "POST", body: JSON.stringify({ url }) });
+      const local = /^file:/i.test(url || "");
+      const res = await api("/api/scans", { method: "POST", body: JSON.stringify(local ? { path: url } : { url }) });
       state.tab = "overview";
       location.hash = "#/scan/" + res.id;
     } catch (ex) { toast(ex.message); }
@@ -928,6 +1035,9 @@
        prs: renderPRTab, pushes: renderPushTab, threat: renderThreatTab })[state.tab](content, r);
   }
 
+  const PROVIDER_LABEL = { azure: "Azure Repos", generic: "Git remote", local: "Local git repository", folder: "Local folder snapshot" };
+  const PROVIDER_ICON = { azure: "shield", generic: "git", local: "git", folder: "folder" };
+
   function renderHeader(r) {
     const repo = r.repo;
     const s = r.stats;
@@ -935,13 +1045,16 @@
       h("div", {},
         h("div", { class: "crumbs" }, h("a", { href: "#/" }, "Scans"), icon("chevRight"),
           state.scan && state.scan.batch ? [h("a", { href: "#/batch/" + state.scan.batch.id }, state.scan.batch.name), icon("chevRight")] : null,
-          repo.organization || repo.host, repo.project ? [icon("chevRight"), repo.project] : null),
+          repo.path ? "Local folder" : (repo.organization || repo.host), repo.project ? [icon("chevRight"), repo.project] : null),
         h("h1", { class: "report-title" }, repo.repository),
         h("div", { class: "meta-row" },
-          h("span", { class: "tag" }, icon("shield"), repo.provider === "azure" ? "Azure Repos" : repo.provider),
+          h("span", { class: "tag" }, icon(PROVIDER_ICON[repo.provider] || "shield"), PROVIDER_LABEL[repo.provider] || repo.provider),
+          repo.path ? h("span", { class: "tag mono", title: "Folder on the DDF-Paw machine" }, repo.path) : null,
           repo.default_branch ? h("span", { class: "tag mono" }, icon("branch"), repo.default_branch) : null,
           h("span", {}, "Scanned ", when(r.scanned_at)), h("span", { class: "faint" }, "·"),
-          h("span", {}, `${n(s.commits)} commits · ${n(s.blobs_scanned)} file versions · ${n(s.contributors)} contributors · ${r.duration_s}s`),
+          h("span", {}, repo.provider === "folder"
+            ? `Snapshot of the folder's files · ${n(s.blobs_scanned)} files scanned · ${r.duration_s}s`
+            : `${n(s.commits)} commits · ${n(s.blobs_scanned)} file versions · ${n(s.contributors)} contributors · ${r.duration_s}s`),
         ),
       ),
       h("div", { class: "actions" },

@@ -6,6 +6,8 @@ Supports:
                             https://{org}.visualstudio.com/[DefaultCollection/]{project}/_git/{repo}
   * Azure DevOps Server     https://{server}/[tfs/]{collection}/{project}/_git/{repo}
   * Any other HTTPS git remote (GitHub, GitLab, Bitbucket, ...): git-only analysis.
+  * A folder on this machine, when DDF_ALLOW_LOCAL is set: a git repository (every branch and
+    its history) or any other folder (one snapshot of its files).
 
 The host allow-list and private-address check prevent the scanner from being used
 to reach internal services (SSRF).
@@ -20,6 +22,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+from urllib.request import url2pathname
 
 from ddf_paw.config import Settings
 
@@ -33,7 +36,7 @@ class RepoRef:
     url: str
     clone_url: str
     host: str
-    provider: str  # azure | generic | local
+    provider: str  # azure | generic | local (a git repository on disk) | folder (plain folder, snapshot)
     repository: str
     organization: str | None = None
     project: str | None = None
@@ -41,6 +44,8 @@ class RepoRef:
     api_project: str | None = None  # URL-encoded
     api_repo: str | None = None  # URL-encoded
     credentials_stripped: bool = False
+    path: str | None = None  # local folders only
+    enclosing_repo: str | None = None  # folder inside a git work tree: that tree's top level
 
     @property
     def display_name(self) -> str:
@@ -57,6 +62,7 @@ class RepoRef:
             "project": self.project,
             "repository": self.repository,
             "display_name": self.display_name,
+            "path": self.path,
         }
 
 
@@ -73,7 +79,7 @@ def parse_repo_url(raw: str, settings: Settings, check_host: bool = True) -> Rep
         raise RepoUrlError("URL contains control characters.")
 
     if settings.allow_local:
-        local = _parse_local(raw)
+        local = _parse_local(raw, settings)
         if local is not None:
             return local
 
@@ -109,24 +115,116 @@ def parse_repo_url(raw: str, settings: Settings, check_host: bool = True) -> Rep
     return ref
 
 
-def _parse_local(raw: str) -> RepoRef | None:
-    candidate = raw[7:] if raw.startswith("file://") else raw
-    if raw.startswith("file:///") and os.name == "nt":
-        candidate = raw[8:]
-    path = Path(candidate)
+def _parse_local(raw: str, settings: Settings) -> RepoRef | None:
+    """A path given where a URL is expected (command line, URL box): used only if it names a folder."""
     try:
-        is_dir = path.is_dir()
+        path = _local_path(raw)
+        if path is None or not path.is_dir():
+            return None
+    except (OSError, RepoUrlError):
+        return None
+    return _local_ref(path, settings)
+
+
+def parse_local_folder(raw: str, settings: Settings) -> RepoRef:
+    """The home screen's "Local folder": a full path to a folder on the machine running DDF-Paw.
+
+    Nothing in the folder is changed. A git repository is mirrored like a remote one; any other
+    folder is recorded as one snapshot commit of its files (.gitignore honoured).
+    """
+    if not settings.allow_local:
+        raise RepoUrlError(
+            "Local folder scanning is turned off on this server. "
+            "Start DDF-Paw with `uv run ddf-paw serve --allow-local` or set DDF_ALLOW_LOCAL=1."
+        )
+    raw = (raw or "").strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":  # "Copy as path" in Windows Explorer adds quotes
+        raw = raw[1:-1].strip()
+    if not raw:
+        raise RepoUrlError("Enter the full path of a folder.")
+    if len(raw) > 4096:
+        raise RepoUrlError("Path is too long.")
+    if any(ord(ch) < 32 for ch in raw):
+        raise RepoUrlError("Path contains control characters.")
+    path = _local_path(raw)
+    if path is None or not path.is_absolute():
+        example = r"C:\code\my-repo" if os.name == "nt" else "/home/me/code/my-repo"
+        raise RepoUrlError(f"Enter the full path of a folder, e.g. {example}")
+    _check_roots(Path(os.path.abspath(path)), settings)  # before touching the disk outside the roots
+    try:
+        if not path.exists():
+            raise RepoUrlError(f"Folder not found: {path}")
+        if not path.is_dir():
+            raise RepoUrlError(f"Not a folder: {path}")
+    except OSError as exc:
+        raise RepoUrlError(f"Cannot open {path}: {exc.strerror or exc}") from exc
+    return _local_ref(path, settings)
+
+
+def _local_path(raw: str) -> Path | None:
+    """Path for a typed folder or a file:// URL. Network (UNC) paths are refused: on Windows, opening
+    one sends the server's credentials to whatever host the path names."""
+    if raw.lower().startswith("file:"):
+        parts = urlsplit(raw)
+        if parts.netloc not in ("", "localhost"):
+            raise RepoUrlError("Network (UNC) paths are not supported. Use a folder on a local disk.")
+        raw = url2pathname(parts.path)  # also decodes %xx escapes
+    if raw.startswith(("\\\\", "//")):
+        raise RepoUrlError("Network (UNC) paths are not supported. Use a folder on a local disk.")
+    if raw.startswith("~"):
+        raw = os.path.expanduser(raw)
+    return Path(raw)
+
+
+def _check_roots(path: Path, settings: Settings) -> None:
+    roots = settings.local_roots
+    if not roots:
+        return
+    for root in roots:
+        try:
+            base = Path(os.path.abspath(os.path.expanduser(str(root))))
+            real = base.resolve()
+        except OSError:
+            continue
+        if any(path == b or path.is_relative_to(b) for b in (base, real)):
+            return
+    listed = ", ".join(str(r) for r in roots)
+    raise RepoUrlError(f"{path} is outside the folders this server may scan ({listed}). Set DDF_LOCAL_ROOTS to change them.")
+
+
+def git_layout(path: Path) -> str | None:
+    """'worktree' for a folder with .git, 'bare' for a bare repository, otherwise None."""
+    try:
+        if (path / ".git").exists():
+            return "worktree"
+        if (path / "HEAD").is_file() and (path / "objects").is_dir() and (path / "refs").is_dir():
+            return "bare"
     except OSError:
         return None
-    if not is_dir:
-        return None
-    resolved = path.resolve()
+    return None
+
+
+def _local_ref(path: Path, settings: Settings) -> RepoRef:
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise RepoUrlError(f"Folder not found: {path}") from exc
+    _check_roots(resolved, settings)  # again, after symbolic links and junctions are followed
+    is_repo = git_layout(resolved) is not None
+    enclosing = None
+    if not is_repo:
+        for parent in resolved.parents:
+            if git_layout(parent) == "worktree":
+                enclosing = str(parent)
+                break
     return RepoRef(
         url=resolved.as_uri(),
         clone_url=str(resolved),
         host="local",
-        provider="local",
-        repository=resolved.name,
+        provider="local" if is_repo else "folder",
+        repository=resolved.name or str(resolved),
+        path=str(resolved),
+        enclosing_repo=enclosing,
     )
 
 

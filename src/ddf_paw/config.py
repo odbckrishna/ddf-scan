@@ -50,13 +50,19 @@ class Settings:
     azure_tenant_id: str = "organizations"
     azure_redirect_uri: str | None = None
     azure_token: str | None = None
+    # Use the Azure CLI's sign-in (`az login`) of the account running DDF-Paw for every request that
+    # has no browser sign-in. Off by default: every web user would act as that account.
+    azure_cli: bool = False
     git_token: str | None = None
     git_username: str = "x-access-token"
 
     # Network guard rails (SSRF protection): which hosts may be scanned.
     allowed_hosts: list[str] = field(default_factory=lambda: DEFAULT_ALLOWED_HOSTS.split(","))
     allow_private_hosts: bool = False
+    # Local folders on the DDF-Paw machine (home-screen "Local folder"). Off by default: anyone who can
+    # open the web UI could otherwise read any folder the server can. local_roots limits it further.
     allow_local: bool = False
+    local_roots: list[Path] = field(default_factory=list)
 
     # Scan budgets.
     max_commits: int = 20000
@@ -94,11 +100,13 @@ class Settings:
             azure_client_id=_env("DDF_AZURE_CLIENT_ID"),
             azure_tenant_id=_env("DDF_AZURE_TENANT_ID", "organizations") or "organizations",
             azure_redirect_uri=_env("DDF_AZURE_REDIRECT_URI"),
+            azure_cli=_env_bool("DDF_AZURE_CLI"),
             git_token=_env("DDF_GIT_TOKEN"),
             git_username=_env("DDF_GIT_USERNAME", "x-access-token") or "x-access-token",
             allowed_hosts=[h.lower() for h in _env_list("DDF_ALLOWED_HOSTS", DEFAULT_ALLOWED_HOSTS)],
             allow_private_hosts=_env_bool("DDF_ALLOW_PRIVATE_HOSTS"),
             allow_local=_env_bool("DDF_ALLOW_LOCAL"),
+            local_roots=[Path(p) for p in _env_list("DDF_LOCAL_ROOTS", "")],
             max_commits=_env_int("DDF_MAX_COMMITS", 20000),
             max_blob_bytes=_env_int("DDF_MAX_BLOB_BYTES", 1_000_000),
             max_scan_bytes=_env_int("DDF_MAX_SCAN_BYTES", 300_000_000),

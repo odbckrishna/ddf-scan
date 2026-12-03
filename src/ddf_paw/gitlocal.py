@@ -360,6 +360,56 @@ def basic_auth_header(username: str, token: str) -> str:
     return "Basic " + base64.b64encode(f"{username}:{token}".encode()).decode()
 
 
+SNAPSHOT_BRANCH = "snapshot"
+SNAPSHOT_AUTHOR = "Folder snapshot"
+
+
+def snapshot_folder(folder: Path, dest: Path, env: dict[str, str], timeout: int) -> tuple[GitRepo, list[str]]:
+    """Record the files of a plain folder as one commit in a new bare repository.
+
+    The folder is only read: the index and objects live in `dest`. .gitignore files in the folder
+    are honoured as git would; a nested git repository is recorded as a link, without its files.
+    Returns the repository and coverage notes for the report.
+    """
+    dest.mkdir(parents=True, exist_ok=True)
+    init = subprocess.run(["git", "init", "--bare", "--quiet", str(dest)], env=env, capture_output=True, timeout=120)
+    if init.returncode != 0:
+        raise GitError(f"git init failed: {init.stderr.decode('utf-8', 'replace')[:300]}")
+    repo = GitRepo(dest, env)
+    notes: list[str] = []
+    cmd = ["git", f"--git-dir={dest}", f"--work-tree={folder}", "add", "--all", "--ignore-errors", "--", "."]
+    try:
+        proc = subprocess.run(cmd, cwd=str(folder), env=env, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise GitError(f"Reading the folder timed out after {timeout}s (DDF_CLONE_TIMEOUT).") from exc
+    err = proc.stderr.decode("utf-8", "replace")
+    if proc.returncode != 0:
+        unreadable = [ln for ln in err.splitlines() if ln.startswith(("error:", "warning: could not"))]
+        if not (dest / "index").exists():
+            raise GitError(f"Could not read the folder: {err.strip()[:500]}")
+        notes.append(f"{len(unreadable) or 'Some'} file(s) in the folder could not be read and were skipped.")
+    nested = sorted({m.group(1) for m in re.finditer(r"adding embedded git repository: (.+)", err)})
+    if nested:
+        shown = ", ".join(nested[:5]) + (f" and {len(nested) - 5} more" if len(nested) > 5 else "")
+        notes.append(f"{len(nested)} nested git repositor{'y was' if len(nested) == 1 else 'ies were'} not included ({shown}). "
+                     "Scan each one as its own local folder for its history and files.")
+    tree = repo.run("write-tree").strip()
+    stamp = str(int(datetime.now(timezone.utc).timestamp())) + " +0000"
+    ident = {
+        "GIT_AUTHOR_NAME": SNAPSHOT_AUTHOR, "GIT_AUTHOR_EMAIL": "snapshot@ddf-paw.invalid", "GIT_AUTHOR_DATE": stamp,
+        "GIT_COMMITTER_NAME": SNAPSHOT_AUTHOR, "GIT_COMMITTER_EMAIL": "snapshot@ddf-paw.invalid", "GIT_COMMITTER_DATE": stamp,
+    }
+    proc = subprocess.run(repo._cmd(["commit-tree", tree, "-m", f"Snapshot of {folder.name or folder}"]),
+                          env={**env, **ident}, capture_output=True, timeout=120)
+    if proc.returncode != 0:
+        raise GitError(f"git commit-tree failed: {proc.stderr.decode('utf-8', 'replace')[:300]}")
+    commit = proc.stdout.decode().strip()
+    repo.run("update-ref", f"refs/heads/{SNAPSHOT_BRANCH}", commit)
+    repo.run("symbolic-ref", "HEAD", f"refs/heads/{SNAPSHOT_BRANCH}")
+    (dest / "index").unlink(missing_ok=True)
+    return repo, notes
+
+
 def clone_mirror(clone_url: str, dest: Path, env: dict[str, str], timeout: int, secrets: list[str]) -> GitRepo:
     """Fetch every branch and tag into a bare repository.
 
@@ -386,6 +436,11 @@ def clone_mirror(clone_url: str, dest: Path, env: dict[str, str], timeout: int, 
             raise GitError(
                 "Clone was refused: authentication required. Sign in with Microsoft Entra ID (Code: Read) or set DDF_GIT_TOKEN. "
                 f"Details: {err[:300]}"
+            )
+        if "dubious ownership" in lowered:
+            raise GitError(
+                "Git refuses to read this repository because another user account owns it. Run DDF-Paw as the folder's "
+                f"owner (in Docker, set `user:` to the owner's uid). Details: {err[:300]}"
             )
         if "not found" in lowered or "does not exist" in lowered or "does not appear to be a git repository" in lowered:
             raise GitError(f"Repository not found (or no access): {err[:300]}")

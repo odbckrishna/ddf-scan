@@ -9,6 +9,7 @@ import io
 import json
 import logging
 import mimetypes
+import os
 import secrets
 import threading
 import time
@@ -27,12 +28,13 @@ from pydantic import BaseModel, Field
 from ddf_paw import __version__
 from ddf_paw.azure import AzureApiError, AzureCatalog, discover_organizations, repo_url_for, valid_name, valid_org
 from ddf_paw.azure_auth import ADO_SCOPE
+from ddf_paw.azure_cli import AzureCliCredential
 from ddf_paw.config import Settings
 from ddf_paw.consolidate import batch_summary, consolidate
 from ddf_paw.demo import DEMO_ORG, DemoCatalog, demo_lookup
 from ddf_paw.engine import run_scan
 from ddf_paw.registry import CHECKS, THREAT_PACKS, load_all
-from ddf_paw.repo_url import RepoUrlError, parse_repo_url, validate_host
+from ddf_paw.repo_url import RepoRef, RepoUrlError, parse_local_folder, parse_repo_url, validate_host
 from ddf_paw.store import Store
 
 log = logging.getLogger("ddf_paw")
@@ -48,7 +50,8 @@ CSP = (
 
 
 class ScanRequest(BaseModel):
-    url: str = Field(..., max_length=2048)
+    url: str | None = Field(None, max_length=2048)
+    path: str | None = Field(None, max_length=4096)  # a folder on this server (DDF_ALLOW_LOCAL)
 
 
 class VerdictRequest(BaseModel):
@@ -99,7 +102,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
         return response
 
-    def execute(scan_id: str, url: str, token: str | None = None) -> None:
+    def execute(scan_id: str, url: str | RepoRef, token: str | None = None) -> None:
         def sink(stage: str, progress: float, message: str) -> None:
             store.progress(scan_id, stage, progress, message)
 
@@ -161,10 +164,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def redirect_uri() -> str:
         return settings.azure_redirect_uri or f"http://localhost:{settings.port}/"
 
+    az_cli = AzureCliCredential(settings.azure_tenant_id) if settings.azure_cli else None
+
     def signed_in_token(request: Request) -> tuple[str | None, str]:
+        """The browser's Microsoft sign-in if any, else the Azure CLI sign-in when DDF_AZURE_CLI is on."""
         token = request.headers.get("x-azure-devops-token", "").strip()
         if not token:
-            return None, "anonymous"
+            cli_token = az_cli.try_token() if az_cli else None
+            return (cli_token, "azure-cli") if cli_token else (None, "anonymous")
         if len(token) > 16_384:
             raise HTTPException(status_code=400, detail="Invalid Azure DevOps access token.")
         return token, hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -191,7 +198,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if exc.status == 404:
                 raise HTTPException(status_code=404, detail=f"Organization or project not found in '{org}'.") from exc
             if exc.status in (401, 403, 203) or (exc.status and 300 <= exc.status < 400):
-                hint = "" if token else " Sign in with Microsoft Entra ID to access private projects."
+                hint = "" if token else " " + not_connected()
                 raise HTTPException(status_code=403, detail=str(exc) + hint) from exc
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         finally:
@@ -216,13 +223,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "scope": ADO_SCOPE,
         }
 
+    def not_connected() -> str:
+        if az_cli:
+            return az_cli.status()["error"] or "Azure CLI sign-in unavailable."
+        if oauth_enabled():
+            return "Sign in with Microsoft to discover your organizations, or enter an organization name to browse public projects."
+        return ("Not connected to Azure DevOps. Run `az login`, then restart DDF-Paw with `uv run ddf-paw serve --azure-cli` "
+                "(or set DDF_AZURE_CLIENT_ID for Microsoft sign-in in the browser). Public projects: enter the organization name.")
+
     @app.get("/api/meta")
     def meta(request: Request):
         enabled = set(settings.enabled_threat_packs)
+        browser_signed_in = bool(request.headers.get("x-azure-devops-token", "").strip())
         return {
             "version": __version__,
             "azure_sso_configured": oauth_enabled(),
             "azure_authenticated": bool(signed_in_token(request)[0]),
+            "azure_cli": (
+                {"enabled": True, **az_cli.status(), "in_use": not browser_signed_in}
+                if az_cli else {"enabled": False, "signed_in": False, "error": None, "account": None, "in_use": False}
+            ),
             "git_token_configured": bool(settings.git_token),
             "allowed_hosts": settings.allowed_hosts,
             "checks": len([c for c in CHECKS.values() if not c.threat or c.threat in enabled]),
@@ -230,6 +250,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 {"id": p.id, "name": p.name, "tagline": p.tagline} for p in THREAT_PACKS.values() if p.id in enabled
             ],
             "analysis_local": True,
+            "local_folders": {
+                "enabled": settings.allow_local,
+                "roots": [str(r) for r in settings.local_roots] if settings.allow_local else [],
+                "windows": os.name == "nt",
+            },
             "azure_browse": {
                 "enabled": browse_enabled() or settings.demo,
                 "orgs_restricted": bool(settings.azure_orgs),
@@ -249,7 +274,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif not browse_enabled():
             error = "dev.azure.com is not in DDF_ALLOWED_HOSTS."
         elif not token:
-            error = "Sign in with Microsoft to discover organizations, or enter an organization name to browse public projects."
+            error = not_connected()
         else:
             try:
                 names = cached(("orgs", auth_key), lambda: discover_organizations(token, settings.http_timeout, settings.verify_tls), refresh)
@@ -425,6 +450,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/scans", status_code=202)
     def create_scan(body: ScanRequest, request: Request):
+        if body.path is not None:
+            return create_local_scan(body.path)
+        if not body.url:
+            raise HTTPException(status_code=400, detail="Enter a repository URL.")
         token, _ = signed_in_token(request)
         if settings.demo:
             try:
@@ -453,6 +482,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store.create(scan_id, ref.url, ref.display_name, ref.provider)
         pool.submit(execute, scan_id, body.url, token)
         return {"id": scan_id, "reused": False, "warning": "Credentials in the URL were ignored." if ref.credentials_stripped else None}
+
+    def create_local_scan(raw: str) -> dict:
+        try:
+            ref = parse_local_folder(raw, settings)
+        except RepoUrlError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        for s in store.list(50):
+            if s["url"] == ref.url and s["status"] in {"queued", "running"}:
+                return {"id": s["id"], "reused": True}
+        scan_id = uuid.uuid4().hex[:12]
+        store.create(scan_id, ref.url, ref.display_name, ref.provider)
+        pool.submit(execute, scan_id, ref)
+        return {"id": scan_id, "reused": False, "warning": None}
 
     @app.get("/api/scans/{scan_id}")
     def get_scan(scan_id: str):

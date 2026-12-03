@@ -14,6 +14,7 @@ from typing import Any, Callable
 from ddf_paw import __version__
 from ddf_paw.collectors import Collector
 from ddf_paw.config import Settings
+from ddf_paw.gitlocal import SNAPSHOT_AUTHOR
 from ddf_paw.models import (
     SEVERITY_ORDER,
     SEVERITY_WEIGHT,
@@ -383,6 +384,9 @@ def run_scan(
         snap = Collector(ref, settings, work, tracker, azure_client).run()
         tracker("checks", 0.1, "Running validations and threat packs")
         results = run_checks(snap, settings)
+        if ref.provider == "folder":  # the snapshot commit's author is DDF-Paw itself, not a person
+            for f in (f for r in results for f in r.findings if f.actor == SNAPSHOT_AUTHOR):
+                f.actor = None
         tracker("report", 0.5, "Scoring and building the report")
         report = build_report(snap, results, settings, started)
         report["id"] = scan_id

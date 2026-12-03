@@ -19,7 +19,7 @@ from typing import Callable
 from ddf_paw.azure import AzureApiError, AzureDevOpsClient
 from ddf_paw.config import Settings
 from ddf_paw.content import scan_content
-from ddf_paw.gitlocal import GitRepo, basic_auth_header, build_env, clone_mirror
+from ddf_paw.gitlocal import GitRepo, basic_auth_header, build_env, clone_mirror, snapshot_folder
 from ddf_paw.models import (
     ZERO_SHA,
     AuditEvent,
@@ -122,9 +122,27 @@ class Collector:
             header = basic_auth_header(s.git_username, s.git_token)
             secrets += [s.git_token, header]
         env = build_env(self.work_dir, header, allow_file=ref.provider == "local")
-        self.progress("clone", 0.05, "Cloning a read-only mirror of every branch and tag")
+        if ref.provider == "folder":
+            self.progress("clone", 0.05, "Reading the folder's files (read-only snapshot)")
+            self.git, notes = snapshot_folder(Path(ref.clone_url), self.work_dir / "repo.git", env, s.clone_timeout)
+            self.snap.gaps.append(
+                "Not a git repository: one snapshot of the folder's current files was scanned (.gitignore honoured). "
+                "History, branch and push checks have nothing to compare."
+                + (f" The folder is inside the git repository {ref.enclosing_repo}; scan that folder for every branch and its history."
+                   if ref.enclosing_repo else "")
+            )
+            self.snap.gaps.extend(notes)
+            self.snap.capabilities.add("git")
+            self.progress("clone", 1.0, "Folder snapshot complete")
+            return
+        if ref.provider == "local":
+            self.progress("clone", 0.05, "Reading every branch and tag of the local repository (read-only)")
+        else:
+            self.progress("clone", 0.05, "Cloning a read-only mirror of every branch and tag")
         self.git = clone_mirror(ref.clone_url, self.work_dir / "repo.git", env, s.clone_timeout, secrets)
         self.snap.capabilities.add("git")
+        if ref.provider == "local":
+            self.snap.gaps.append("Local repository: committed history on every branch was scanned; uncommitted changes in the folder were not.")
         self.progress("clone", 1.0, "Mirror clone complete")
 
     # ================================================================== git

@@ -20,10 +20,24 @@ All analysis runs locally, with no LLM calls. Azure DevOps scans connect to the 
 
 ```bash
 uv run ddf-paw                 # web UI on http://localhost:8080
+uv run ddf-paw serve --allow-local   # also scan folders on this computer (listens on 127.0.0.1 only)
 uv run ddf-paw demo --serve    # optional: scan a fictitious organization (5 synthetic repos), then open the UI with it browsable
 ```
 
-Configure a Microsoft Entra application, then sign in from the browser to unlock the Azure DevOps API checks:
+### Connecting to Azure DevOps
+
+Being signed in to dev.azure.com in your browser is not enough: DDF-Paw is a different site and cannot use that session. Without a sign-in of its own it sees public projects only. There are two ways to sign in, and neither uses a PAT.
+
+**On your own computer: your Azure CLI sign-in (no setup).**
+
+```bash
+az login                              # once; opens the browser - pick the account you use for Azure DevOps
+uv run ddf-paw serve --azure-cli      # add --allow-local for local folders too
+```
+
+The top bar shows *Azure DevOps · you@company.com* when it works. DDF-Paw asks the Azure CLI for a short-lived Azure DevOps token when it needs one and keeps it in memory only. Every request then acts as you, so `--azure-cli` listens on `127.0.0.1` only (`DDF_AZURE_CLI=1` turns it on without the switch). If `az login` reports no subscriptions, use `az login --allow-no-subscriptions`. When `DDF_AZURE_CLIENT_ID` is not set, `ddf-paw scan` and `wfx-loot scan` also use your Azure CLI sign-in.
+
+**For a shared server: Microsoft sign-in in the browser.** Each user signs in with their own account. Configure a Microsoft Entra application, then sign in from the browser to unlock the Azure DevOps API checks:
 
 ```bash
 export DDF_AZURE_CLIENT_ID=<application-client-id>
@@ -44,10 +58,20 @@ For remote deployments, serve the UI over HTTPS and register that HTTPS callback
 
 ### Scanning several repositories
 
-The home screen has two modes:
+The home screen has three modes:
 
 * **Browse Azure DevOps**: Organization → Projects (checkbox dropdown) → Repositories (checkbox dropdown, grouped by project, with search and select-all). Empty or disabled repositories are shown but cannot be selected.
 * **Paste a repository URL**: a single repository.
+* **Local folder**: the full path of a folder on the machine running DDF-Paw (see below).
+
+### Scanning a local folder
+
+Type or paste a folder path such as `C:\code\my-repo` (in File Explorer, Shift + right-click → *Copy as path*; the quotes are removed for you). The folder is only read, never changed:
+
+* **A git repository** (a folder with `.git`, or a bare repository) is read like a remote one: every branch and tag and their history. Uncommitted changes are not included.
+* **Any other folder** is recorded as one snapshot of its current files, in DDF-Paw's own data folder, and scanned for secrets, supply-chain and WFX Loot indicators. `.gitignore` files are honoured. History, branch, push and pull request checks are marked *not evaluated*. Nested git repositories are listed in the coverage notes; scan each one separately.
+
+Local folders are **off by default**, because anyone who can open the web UI could otherwise read any folder the server account can. Turn them on with `uv run ddf-paw serve --allow-local`, which listens on `127.0.0.1` unless you pass `--host`, or with `DDF_ALLOW_LOCAL=1`. Set `DDF_LOCAL_ROOTS` to the folders that may be scanned. Network (UNC) paths are refused, because opening one on Windows sends the server account's credentials to the named host. The command line always accepts a path: `uv run ddf-paw scan C:\code\my-repo`.
 
 Selecting one repository opens its report. Selecting two or more queues one scan per repository (`DDF_WORKERS` run in parallel) and opens the **consolidated report**:
 
@@ -72,6 +96,14 @@ docker run -p 8080:8080 -e DDF_AZURE_CLIENT_ID -e DDF_AZURE_TENANT_ID -e DDF_AZU
 
 The image runs `uv run ddf-paw` as a non-root user with `UV_NO_SYNC=1` / `UV_OFFLINE=1`, so nothing is resolved or downloaded at runtime. The compose file also makes the root filesystem read-only and drops all capabilities.
 
+To scan local folders from the container, mount them read-only and limit scanning to the mount:
+
+```bash
+docker run -p 127.0.0.1:8080:8080 -e DDF_ALLOW_LOCAL=1 -e DDF_LOCAL_ROOTS=/scan -v "$PWD/code:/scan:ro" -v ddf-data:/data ddf-paw
+```
+
+Then enter `/scan/<folder>` in **Local folder**. Git refuses to read a repository owned by another user, so if your files belong to a different uid, run the container as that user (`--user` or compose `user:`).
+
 ### CLI / CI gate
 
 ```bash
@@ -94,7 +126,7 @@ For Azure Repos, the CLI opens Microsoft sign-in automatically; use `--no-login`
 | Azure DevOps Server (on-prem) | `https://{server}/[tfs/]{collection}/{project}/_git/{repo}` (add the host to `DDF_ALLOWED_HOSTS` and set `DDF_ALLOW_PRIVATE_HOSTS=1`) |
 | Any HTTPS git remote | GitHub, GitLab, Bitbucket: git-only analysis |
 
-Only `https://` is accepted; `ssh://`, `git://`, `http://` and `file://` are rejected.
+Only `https://` is accepted; `ssh://`, `git://`, `http://` and `file://` are rejected. Local paths are accepted only when local folders are turned on (see *Scanning a local folder*).
 
 ---
 
@@ -239,10 +271,13 @@ The output folder must be writable by uid 10001.
 | `DDF_AZURE_CLIENT_ID` | — | Microsoft Entra public-client app ID for interactive sign-in |
 | `DDF_AZURE_TENANT_ID` | `organizations` | Entra tenant or authority for sign-in |
 | `DDF_AZURE_REDIRECT_URI` | `http://localhost:8080/` | Registered SPA redirect URI for the web UI |
+| `DDF_AZURE_CLI` | `0` | Use the Azure CLI sign-in (`az login`) of the account running DDF-Paw (same as `serve --azure-cli`) |
 | `SYSTEM_ACCESSTOKEN` | — | Optional Azure Pipelines OAuth job token for CLI scans |
 | `DDF_GIT_TOKEN` / `DDF_GIT_USERNAME` | — / `x-access-token` | Credentials for non-Azure hosts |
 | `DDF_ALLOWED_HOSTS` | `dev.azure.com,*.visualstudio.com,github.com,gitlab.com,bitbucket.org` | Host allow-list (SSRF guard) |
 | `DDF_ALLOW_PRIVATE_HOSTS` | `0` | Allow hosts resolving to private IPs (on-prem servers) |
+| `DDF_ALLOW_LOCAL` | `0` | Enable the home screen's **Local folder** (same as `serve --allow-local`) |
+| `DDF_LOCAL_ROOTS` | — | Comma-separated folders that local scans must stay inside (all readable folders when unset) |
 | `DDF_HOST` / `DDF_PORT` | `0.0.0.0` / `8080` | Web server bind |
 | `DDF_DATA_DIR` | `.ddf_data` | SQLite database and temporary clones |
 | `DDF_BASIC_AUTH` | — | `user:password` to protect the UI and API |
@@ -272,7 +307,7 @@ The output folder must be writable by uid 10001.
 
 | Method | Path | |
 |---|---|---|
-| `POST` | `/api/scans` `{"url": "..."}` | start a scan → `{"id"}` |
+| `POST` | `/api/scans` `{"url": "..."}` or `{"path": "..."}` | start a scan of a repository URL or a local folder → `{"id"}` |
 | `GET` | `/api/scans?standalone=1` | recent scans (`standalone` hides scans that belong to a consolidated report) |
 | `GET` | `/api/scans/{id}` | status, progress, report, verdicts |
 | `PUT` | `/api/scans/{id}/verdicts/{item}` `{"verdict": "right" \| "wrong" \| null, "note": "..."}` | checklist decision |

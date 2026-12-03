@@ -10,7 +10,8 @@
 
 Read-only: GET requests to Azure DevOps (dev.azure.com, auditservice.dev.azure.com) and, opt-in, the
 npm registry only. Telegram and IOC hosts are never contacted and discovered secrets are never used.
-Azure DevOps access uses Microsoft Entra browser sign-in, or the pipeline job token SYSTEM_ACCESSTOKEN.
+Azure DevOps access uses the pipeline job token SYSTEM_ACCESSTOKEN, Microsoft Entra browser sign-in
+(DDF_AZURE_CLIENT_ID), or else your Azure CLI sign-in (`az login`).
 """
 
 from __future__ import annotations
@@ -197,16 +198,23 @@ def cmd_scan(args: argparse.Namespace) -> int:
     if (args.org or args.project or args.repo) and not token and not args.no_login and os.environ.get("TF_BUILD", "").lower() != "true":
         client_id = os.environ.get("DDF_AZURE_CLIENT_ID", "").strip()
         tenant = os.environ.get("DDF_AZURE_TENANT_ID", "organizations").strip() or "organizations"
-        if not client_id:
-            print("wfx-loot: set DDF_AZURE_CLIENT_ID for Microsoft Entra sign-in, or use --no-login for public projects",
-                  file=sys.stderr)
-            return 2
-        try:
-            token = interactive_access_token(client_id, tenant)
-            bearer = True
-        except (AzureOAuthError, ValueError) as exc:
-            print(f"wfx-loot: Microsoft sign-in failed: {exc}", file=sys.stderr)
-            return 2
+        if not client_id:  # your own terminal: your Azure CLI sign-in (`az login`)
+            from ddf_paw.azure_cli import AzureCliCredential, AzureCliError
+
+            try:
+                token = AzureCliCredential(tenant).token()
+                bearer = True
+            except AzureCliError as exc:
+                print(f"wfx-loot: {exc} Or set DDF_AZURE_CLIENT_ID for Microsoft Entra sign-in, or use --no-login for "
+                      "public projects.", file=sys.stderr)
+                return 2
+        else:
+            try:
+                token = interactive_access_token(client_id, tenant)
+                bearer = True
+            except (AzureOAuthError, ValueError) as exc:
+                print(f"wfx-loot: Microsoft sign-in failed: {exc}", file=sys.stderr)
+                return 2
     if (args.org or args.project or args.repo) and not token:
         print("wfx-loot: no Azure DevOps sign-in - unauthenticated requests only read public projects", file=sys.stderr)
     progress = (lambda m: None) if args.quiet else (lambda m: print(f"wfx-loot: {outputs.neutralise(m)}", file=sys.stderr, flush=True))

@@ -27,6 +27,12 @@ def main(argv: list[str] | None = None) -> int:
     p_serve = sub.add_parser("serve", help="Run the web application (default).")
     p_serve.add_argument("--host", default=None)
     p_serve.add_argument("--port", type=int, default=None)
+    p_serve.add_argument("--azure-cli", action="store_true",
+                         help="Use your Azure CLI sign-in (`az login`) for Azure DevOps: single sign-on without a PAT or an "
+                              "app registration (DDF_AZURE_CLI=1). Listens on 127.0.0.1 unless --host or DDF_HOST says otherwise.")
+    p_serve.add_argument("--allow-local", action="store_true",
+                         help="Enable the home screen's 'Local folder' option (DDF_ALLOW_LOCAL=1). Listens on 127.0.0.1 "
+                              "unless --host or DDF_HOST says otherwise.")
 
     p_scan = sub.add_parser("scan", help="Scan a repository from the command line.")
     p_scan.add_argument("url")
@@ -50,8 +56,17 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings.from_env()
 
     if args.cmd in (None, "serve"):
-        return _serve(settings, getattr(args, "host", None), getattr(args, "port", None))
+        host = getattr(args, "host", None)
+        if getattr(args, "allow_local", False):
+            settings.allow_local = True
+        if getattr(args, "azure_cli", False):
+            settings.azure_cli = True
+        personal = getattr(args, "allow_local", False) or getattr(args, "azure_cli", False)
+        if personal and host is None and not os.environ.get("DDF_HOST", "").strip():
+            host = "127.0.0.1"  # your folders or your Azure DevOps identity: only this computer can connect
+        return _serve(settings, host, getattr(args, "port", None))
     if args.cmd == "scan":
+        settings.allow_local = True  # the command line already runs as the folder's user
         return _scan(settings, args.url, args.json_out, args.fail_on, args.no_login)
     if args.cmd == "demo":
         code = _demo(settings)
@@ -75,7 +90,26 @@ def _serve(settings: Settings, host: str | None, port: int | None) -> int:
     port = port or settings.port
     settings.port = port
     shown = "localhost" if host in ("0.0.0.0", "::") else host
-    print(f"\n  DDF-Paw {__version__}  ->  http://{shown}:{port}\n  Microsoft Entra SSO configured: {'yes' if settings.azure_client_id else 'no'}\n")
+    print(f"\n  DDF-Paw {__version__}  ->  http://{shown}:{port}\n  Microsoft Entra SSO configured: {'yes' if settings.azure_client_id else 'no'}")
+    if settings.azure_cli:
+        from ddf_paw.azure_cli import AzureCliCredential
+
+        status = AzureCliCredential(settings.azure_tenant_id).status()
+        print(f"  Azure DevOps via Azure CLI: {('signed in as ' + (status['account'] or 'your account')) if status['signed_in'] else status['error']}")
+        if host not in ("127.0.0.1", "::1", "localhost") and not settings.basic_auth:
+            print("  WARNING: listening on all interfaces without DDF_BASIC_AUTH - anyone who can reach this port acts as your "
+                  "Azure DevOps account. Use --host 127.0.0.1 or DDF_BASIC_AUTH.")
+    elif not settings.azure_client_id:
+        print("  Azure DevOps: not connected (run `az login`, then start with --azure-cli)")
+    if settings.allow_local:
+        roots = ", ".join(str(r) for r in settings.local_roots) or "any folder this account can read"
+        print(f"  Local folder scanning: on ({roots})")
+        if host not in ("127.0.0.1", "::1", "localhost") and not settings.basic_auth:
+            print("  WARNING: listening on all interfaces without DDF_BASIC_AUTH - anyone who can reach this port can scan "
+                  "folders on this machine. Use --host 127.0.0.1, DDF_LOCAL_ROOTS or DDF_BASIC_AUTH.")
+    else:
+        print("  Local folder scanning: off (start with --allow-local to enable)")
+    print()
     uvicorn.run(app, host=host, port=port, log_level="info", server_header=False, proxy_headers=True)
     return 0
 
@@ -112,11 +146,17 @@ def _scan(settings: Settings, url: str, json_out: str | None, fail_on: str | Non
             if token:
                 settings.azure_token = token
             elif not no_login and os.environ.get("TF_BUILD", "").lower() != "true":
-                if not settings.azure_client_id:
-                    print("error: set DDF_AZURE_CLIENT_ID for Microsoft Entra sign-in, or use --no-login for public projects",
-                          file=sys.stderr)
-                    return 1
-                settings.azure_token = interactive_access_token(settings.azure_client_id, settings.azure_tenant_id)
+                if settings.azure_client_id:
+                    settings.azure_token = interactive_access_token(settings.azure_client_id, settings.azure_tenant_id)
+                else:  # your own terminal: your Azure CLI sign-in
+                    from ddf_paw.azure_cli import AzureCliCredential, AzureCliError
+
+                    try:
+                        settings.azure_token = AzureCliCredential(settings.azure_tenant_id).token()
+                    except AzureCliError as exc:
+                        print(f"error: {exc} (Or set DDF_AZURE_CLIENT_ID for Microsoft sign-in, or use --no-login for public projects.)",
+                              file=sys.stderr)
+                        return 1
         report = run_scan(url, settings, progress=progress)
     except RepoUrlError as exc:
         print(f"error: {exc}", file=sys.stderr)

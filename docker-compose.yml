@@ -14,8 +14,13 @@ services:
       DDF_ALLOWED_HOSTS: ${DDF_ALLOWED_HOSTS:-dev.azure.com,*.visualstudio.com}
       # Optional "user:password" to put the UI/API behind HTTP Basic auth.
       DDF_BASIC_AUTH: ${DDF_BASIC_AUTH:-}
+      # Home screen "Local folder": off unless set to 1. Keep it inside the read-only mount below.
+      DDF_ALLOW_LOCAL: ${DDF_ALLOW_LOCAL:-0}
+      DDF_LOCAL_ROOTS: ${DDF_LOCAL_ROOTS:-/scan}
     volumes:
       - ddf-data:/data
+      # Folders to scan with "Local folder" (enter /scan/<folder> in the UI):
+      # - ./code:/scan:ro
     read_only: true
     tmpfs:
       - /tmp
