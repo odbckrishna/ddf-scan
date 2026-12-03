@@ -88,6 +88,19 @@ class IOCs:
     summary_markers: list[str] = field(default_factory=list)
     step_names: list[str] = field(default_factory=list)
     probe_burst: dict = field(default_factory=dict)
+    search_start: datetime | None = None  # precursor wave: exact indicators count as in-campaign from here
+    pr_bodies: set[str] = field(default_factory=set)
+    probe_files: set[str] = field(default_factory=set)
+    probe_blobs: set[str] = field(default_factory=set)
+    step_name_res: list[re.Pattern] = field(default_factory=list)
+    pipeline_name_res: list[re.Pattern] = field(default_factory=list)
+    status_descriptions: set[str] = field(default_factory=set)
+    log_markers: list[str] = field(default_factory=list)
+    run_gap_min_missing: int = 1
+    string_res: list[re.Pattern] = field(default_factory=list)
+    generic_ports: list[int] = field(default_factory=lambda: [8080])
+    tg_campaign_bot_ids: set[str] = field(default_factory=set)
+    aws_session_res: list[re.Pattern] = field(default_factory=list)
     file_name_res: list[re.Pattern] = field(default_factory=list)
     sha256s: dict[str, str] = field(default_factory=dict)
     build_ids: dict[str, str] = field(default_factory=dict)
@@ -126,6 +139,26 @@ class IOCs:
         if len(parts) == 3:
             return self.affected_owners.get(f"{parts[0]}/{parts[1]}")
         return self.affected_owners.get(parts[0])
+
+    @property
+    def campaign_start(self) -> datetime:
+        """Earliest date exact indicators count as campaign activity (precursor wave)."""
+        return self.search_start or self.window_start
+
+    def probe_pr_reason(self, pr: dict) -> str | None:
+        """Why an Azure DevOps PR (or GitHub-shaped dict) is a campaign probe PR: exact title or body, else None."""
+        title = str(pr.get("title") or "").strip()
+        if title in self.pr_titles:
+            return f"title '{title}'"
+        body = str(pr.get("description") or pr.get("body") or "").strip()
+        if body and body in self.pr_bodies:
+            return f"description '{body}'"
+        return None
+
+    def pipeline_name_match(self, name: str | None) -> str | None:
+        """'Dependency Audit x9k2' -> the matching pattern."""
+        value = str(name or "").strip()
+        return next((rx.pattern for rx in self.pipeline_name_res if value and rx.search(value)), None)
 
     def task_class(self, task: str) -> str | None:
         """AzureCLI@2 -> cloud-azure (credential_tasks)."""
@@ -189,6 +222,10 @@ def compile_iocs(raw: dict, digest: str = "") -> IOCs:
     if window is None:
         raise IOCError("campaign.window_start is not a valid timestamp")
     ioc = IOCs(raw=raw, version=str(raw.get("version") or "unversioned"), digest=digest[:16], window_start=window)
+    search = parse_time(camp.get("search_start")) if camp.get("search_start") else window
+    if search is None:
+        raise IOCError("campaign.search_start is not a valid timestamp")
+    ioc.search_start = min(search, window)
     ioc.versions = dict(raw.get("versions") or {})
 
     aff = raw.get("affected") or {}
@@ -219,6 +256,18 @@ def compile_iocs(raw: dict, digest: str = "") -> IOCs:
     ioc.summary_markers = list(g.get("step_summary_markers") or [])
     ioc.step_names = list(g.get("step_names") or [])
     ioc.probe_burst = {"min_prs": 3, "min_accounts": 3, "hours": 72, **(g.get("probe_burst") or {})}
+    ioc.pr_bodies = {b.strip() for b in g.get("pr_bodies") or [] if str(b).strip()}
+    ioc.probe_files = {str(p).strip().lstrip("/").lower() for p in g.get("probe_files") or [] if str(p).strip()}
+    for b in g.get("probe_blobs") or []:
+        b = str(b).strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", b):
+            raise IOCError(f"git.probe_blobs entry is not a git object id: {b!r}")
+        ioc.probe_blobs.add(b)
+    ioc.step_name_res = [_compile(p, "git.step_name_patterns") for p in g.get("step_name_patterns") or []]
+    ioc.pipeline_name_res = [_compile(p, "git.pipeline_name_patterns") for p in g.get("pipeline_name_patterns") or []]
+    ioc.status_descriptions = {str(d).strip().lower() for d in g.get("status_descriptions") or [] if str(d).strip()}
+    ioc.log_markers = [str(m) for m in g.get("log_markers") or [] if str(m)]
+    ioc.run_gap_min_missing = max(1, int(g.get("run_gap_min_missing", 1)))
 
     f = raw.get("files") or {}
     ioc.file_name_res = [_compile(p, "files.name_patterns") for p in f.get("name_patterns") or []]
@@ -229,6 +278,7 @@ def compile_iocs(raw: dict, digest: str = "") -> IOCs:
         ioc.sha256s[h] = (e.get("note") if isinstance(e, dict) else None) or "payload"
     ioc.build_ids = {str(k): str(v) for k, v in (f.get("build_ids") or {}).items()}
     ioc.strings = [str(s) for s in f.get("strings") or []]
+    ioc.string_res = [_compile(p, "files.string_patterns") for p in f.get("string_patterns") or []]
     ioc.runtime_tokens = [str(s) for s in f.get("runtime_tokens") or []]
     ioc.lifecycle_hooks = [str(s) for s in f.get("lifecycle_hooks") or ["preinstall", "install", "postinstall"]]
 
@@ -247,7 +297,12 @@ def compile_iocs(raw: dict, digest: str = "") -> IOCs:
             rx = _compile(rf"(?<![\d.]){ip_rx}(?![\d])", "network endpoint")
         ioc.endpoints.append(Endpoint(ip=ip, port=port, path=e.get("path"), version=e.get("version"), defanged=str(e.get("value")), regex=rx))
     gen = n.get("generic") or {}
-    ioc.generic_port = int(gen.get("raw_ip_port", 8080))
+    ports = gen.get("raw_ip_ports") or [gen.get("raw_ip_port", 8080)]
+    try:
+        ioc.generic_ports = sorted({int(p) for p in ports})
+    except (TypeError, ValueError) as exc:
+        raise IOCError(f"network.generic.raw_ip_ports must be port numbers: {ports!r}") from exc
+    ioc.generic_port = ioc.generic_ports[0]
     ioc.exfil_path = str(gen.get("exfil_path", "/exfil"))
 
     t = raw.get("telegram") or {}
@@ -264,6 +319,10 @@ def compile_iocs(raw: dict, digest: str = "") -> IOCs:
         except ValueError as exc:
             raise IOCError(f"telegram.cidrs entry is not a network: {c!r}") from exc
     ioc.tg_allowed_bot_ids = {str(x) for x in t.get("allowed_bot_ids") or []}
+    ioc.tg_campaign_bot_ids = {str(x) for x in t.get("campaign_bot_ids") or []}
+    bad = sorted(b for b in ioc.tg_campaign_bot_ids if not b.isdigit())
+    if bad:
+        raise IOCError(f"telegram.campaign_bot_ids must be numeric bot ids: {bad!r}")
 
     for p in raw.get("packages") or []:
         if not p.get("ecosystem") or not p.get("name"):
@@ -274,6 +333,8 @@ def compile_iocs(raw: dict, digest: str = "") -> IOCs:
         ioc.packages.append({**p, "severity": sev, "versions": [str(v) for v in p.get("versions") or []]})
 
     ioc.cloud = dict(raw.get("cloud") or {})
+    ioc.aws_session_res = [_compile(p, "cloud.aws.session_name_patterns")
+                           for p in (ioc.cloud.get("aws") or {}).get("session_name_patterns") or []]
     for cls, pats in (raw.get("credential_classes") or {}).items():
         ioc.credential_classes.append((cls, _compile("|".join(f"(?:{p})" for p in pats), f"credential_classes.{cls}", re.I)))
     ioc.credential_actions = {k.lower(): v for k, v in (raw.get("credential_actions") or {}).items()}

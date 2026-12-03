@@ -70,7 +70,7 @@ def _org_burst(results: list[TargetResult], env: Collector, iocs: IOCs) -> None:
     repos = sorted({p["repo"] for p in win})
     if len(repos) < 2:
         return  # already reported per repository
-    campaign = any((p.get("title") or "").strip() in iocs.pr_titles for p in win)
+    campaign = any(iocs.probe_pr_reason(p) for p in win)
     env.add(Finding(
         "M9.4", "high" if campaign else "medium",
         f"{len(win)} docs-only PRs from {len(accounts)} accounts across {len(repos)} repositories",
@@ -458,13 +458,13 @@ def _playbook(results: list[TargetResult], env: Collector) -> list[dict]:
             "Review GCP service-account keys/token grants, Vault roles and Kubernetes service-account tokens used from agent or C2 addresses.",
         ]),
         step(4, "Abandon probe PRs, delete branches, verify reverts", step4, [
-            "Abandon probe PRs and delete wfx-docs / chore/xxxxxxxx / ci-check-NNNN branches (the push log keeps the evidence); delete build-audit-* pipelines.",
+            "Abandon probe PRs and delete wfx-docs / chore/xxxxxxxx / ci-check-NNNN branches and docs/wfx-audit.md (the push log keeps the evidence); delete build-audit-* and 'Dependency Audit xxxx' pipelines; check no commit was merged on a faked status.",
             "For every sandwich commit confirm the revert is exact; delete loot artifacts after capturing evidence (never download loot on a workstation); "
             "pipeline caches expire after 7 days unused - change the Cache@2 key salt to stop restoring wfx- entries.",
         ]),
         step(5, "Remove bad package versions", step5, [
-            "Remove digitalelvis/neuronai-studio 3.14.3 (treat any machine that installed it as compromised) and move off onuragtas/docker-env v1.0.278/v1.0.280.",
-            "Regenerate lockfiles from known-good versions and install with lifecycle scripts disabled until reviewed.",
+            "Remove digitalelvis/neuronai-studio 3.14.3 (treat any machine that installed it as compromised; pin 3.14.2 or earlier), move off onuragtas/docker-env (now onuragtas/redock) v1.0.278/v1.0.280/v1.0.282 and vkuznet/gocurl v0.0.0-20261111095532-8d5aad0cb0da.",
+            "Rebuild and re-publish any package released between a malicious commit and its 'ci: cleanup' revert; regenerate lockfiles from known-good versions and install with lifecycle scripts disabled until reviewed (treat machines that ran npm install in the window as compromised).",
         ]),
     ]
 

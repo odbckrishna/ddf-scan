@@ -138,6 +138,8 @@ _STRONG = {"exec": "high", "code": "high", "doc": "medium", "other": "high", "lo
 _EXEC_ONLY_HIGH = {"exec": "high", "code": None, "doc": None, "other": None, "lockfile": None}
 
 _RAW_IP_PORT = r"(?:https?://)?((?:\d{1,3}\.){3}\d{1,3}):{port}(?!\d)"
+# A name:/displayName: line of a workflow or pipeline YAML (value without quotes or a trailing comment).
+_NAME_LINE = re.compile(r"(?im)^[ \t]*-?[ \t]*(?:name|displayName)[ \t]*:[ \t]*[\"']?([^\"'\r\n#]+?)[\"']?[ \t]*(?:#[^\r\n]*)?$")
 _UPLOAD_HINT = re.compile(r"(?i)(-X\s*POST|--data-binary|--data\b|-d\s|--upload-file|-T\s|-F\s|--form|\.tar\.gz|\.tgz|gzip|Content-Encoding)")
 _NET_HINT = re.compile(r"(?i)\b(curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|nc|ncat|fetch\(|axios|requests\.post|http\.request|https?://)")
 _PROC_MEM = re.compile(r"/proc/[^/\s\"'`]+/(?:mem|maps)\b")
@@ -174,7 +176,8 @@ class ContentScanner:
                                   r"##vso\[task\.setvariable|Write-Host|Write-Output|Invoke-WebRequest|Invoke-RestMethod)")
         prefixes = "|".join(map(re.escape, iocs.cache_prefixes or ["wfx-"]))
         self._cache_key = re.compile(rf"(?im)^\s*(?:-\s*)?(?:key|restoreKeys|restore-keys)\s*:[^\n]*?(?<![\w-])[\"']?((?:{prefixes})[^\s\"'|]*)")
-        self._raw_ip = re.compile(_RAW_IP_PORT.replace("{port}", str(iocs.generic_port)))
+        ports = "|".join(str(p) for p in (iocs.generic_ports or [iocs.generic_port]))
+        self._raw_ip = re.compile(_RAW_IP_PORT.replace("{port}", f"({ports})"))
         self._exfil = re.compile(rf"(?i)(?:https?://|\$\{{?\w+\}}?|[\w.-]+:\d+|['\"`])[^\s\"'`<>]*{re.escape(iocs.exfil_path)}(?![\w-])")
         self._chat_ids = [(c, re.compile(rf"(?<![\d]){re.escape(c)}(?!\d)")) for c in iocs.tg_chat_ids]
         doms = [re.escape(d) for d in iocs.tg_domains if d not in ("t.me", "telegram.me")]
@@ -248,6 +251,10 @@ class ContentScanner:
             m = rx.search(text)
             if m:
                 self._emit(hits, "M3.4", _STRONG, grp, f"Payload string {s}", text, m)
+        for rx in self.iocs.string_res:
+            m = rx.search(text)
+            if m:
+                self._emit(hits, "M3.4", _STRONG, grp, f"Payload string {m.group(0)[:40]}", text, m)
 
         m = self._tojson.search(text)
         if m:
@@ -303,6 +310,17 @@ class ContentScanner:
                 m = rx.search(text)
                 if m:
                     self._emit(hits, "M3.9", _EXEC_ONLY_HIGH, grp, f"Injected step name '{s}'", text, m)
+        if cls in ("workflow", "ci") and (self.iocs.step_name_res or self.iocs.pipeline_name_res):
+            seen_kind: set[str] = set()
+            for m in _NAME_LINE.finditer(text):
+                value = m.group(1).strip()
+                if value in self.iocs.step_names:
+                    continue  # reported above by exact name
+                for kind, label, res in (("step", "Injected step name", self.iocs.step_name_res),
+                                         ("pipeline", "Campaign workflow / pipeline name", self.iocs.pipeline_name_res)):
+                    if kind not in seen_kind and any(rx.search(value) for rx in res):
+                        seen_kind.add(kind)
+                        self._emit(hits, "M3.9", _EXEC_ONLY_HIGH, grp, f"{label} '{value[:60]}'", text, m)
 
         # Module 4
         for ep in self.iocs.endpoints:
@@ -315,7 +333,7 @@ class ContentScanner:
                 continue
             line = _line_text(text, m.start())
             sev = "high" if _UPLOAD_HINT.search(line) else "medium"
-            self._emit(hits, "M4.2", {"exec": "medium", "other": "medium"}, grp, f"Raw IP on port {self.iocs.generic_port}", text, m, sev=sev if grp in ("exec", "other") else None)
+            self._emit(hits, "M4.2", {"exec": "medium", "other": "medium"}, grp, f"Raw IP on port {m.group(2)}", text, m, sev=sev if grp in ("exec", "other") else None)
             break
         m = self._exfil.search(text)
         if m:
@@ -335,18 +353,30 @@ class ContentScanner:
             if m:
                 self._emit(hits, "M5.2", {"exec": "high"}, grp, "Telegram link in CI code", text, m)
         if grp != "lockfile" and self.iocs.tg_bot_token_re is not None:
+            # One finding per bot, campaign bots first (their tokens may follow an unrelated one in the same file).
+            found: dict[str, re.Match] = {}
             for m in self.iocs.tg_bot_token_re.finditer(text):
+                found.setdefault(m.group(0).split(":", 1)[0], m)
+                if len(found) >= 20:
+                    break
+            order = sorted(found, key=lambda b: (b not in self.iocs.tg_campaign_bot_ids, found[b].start()))
+            for bot_id in order[:5]:
+                m = found[bot_id]
                 token = m.group(0)
-                bot_id = token.split(":", 1)[0]
-                known = bot_id in self.iocs.tg_allowed_bot_ids
+                campaign = bot_id in self.iocs.tg_campaign_bot_ids
+                known = bot_id in self.iocs.tg_allowed_bot_ids and not campaign
                 line = _line_text(text, m.start())
                 hits.append(Hit(
-                    "M5.3", "info" if known else "high",
-                    f"Telegram bot token {mask_secret(token)}" + (" (allow-listed bot)" if known else " (unknown bot)"),
-                    "Bot tokens let anyone read and send as the bot; revoke it with @BotFather if it is yours.",
-                    _line_of(text, m.start()), safe_evidence(line), data={"bot_id": bot_id, "token_masked": mask_secret(token)},
+                    "M5.3", "critical" if campaign else ("info" if known else "high"),
+                    f"Telegram bot token {mask_secret(token)}"
+                    + (" (campaign bot)" if campaign else " (allow-listed bot)" if known else " (unknown bot)"),
+                    ("A bot the wfx campaign ships loot to: whoever committed this token is part of the campaign or ran its payload."
+                     if campaign else "Bot tokens let anyone read and send as the bot; revoke it with @BotFather if it is yours."),
+                    _line_of(text, m.start()), safe_evidence(line),
+                    data={"bot_id": bot_id, "token_masked": mask_secret(token), "campaign_bot": campaign},
                 ))
-                break
+                if not campaign:
+                    break  # unknown / allow-listed bots: the first one is enough
         if self.iocs.tg_chat_id_re is not None:
             for m in self.iocs.tg_chat_id_re.finditer(text):
                 if m.group(0) in self.iocs.tg_chat_ids:

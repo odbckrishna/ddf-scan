@@ -13,17 +13,28 @@
 # Lists are merged by union; scalar values in the extra file override.
 
 schema: 1
-version: "2026.11.13-1"
+version: "2026.12.03-1"
 campaign:
   id: wfx
   title: '"wfx" CI-secret-stealer campaign (Azure DevOps)'
+  # Main wave: default --since, and the window for the heuristic and API checks.
   window_start: "2026-11-10T00:00:00Z"
+  # Precursor wave (24-29 Oct 2026, StepSecurity): exact campaign indicators found from this date on
+  # (commit subjects, probe files, C2 addresses) count as in-campaign even before window_start.
+  search_start: "2026-10-24T00:00:00Z"
   references:
     - title: "Endor Labs - GitHub Actions supply chain attack targeting CI secrets at scale (updated 13 Nov 2026, credits Aikido Security)"
       url: "https://www.endorlabs.com/learn/github-actions-supply-chain-attack-targeting-ci-secrets-at-scale"
+    - title: "StepSecurity - wfx-phantom: the GitHub Actions secret stealer (12 Nov 2026, updated 30 Nov 2026)"
+      url: "https://www.stepsecurity.io/blog/wfx-phantom-the-github-actions-secret-stealer"
 
 # Payload generations. build_id is the identifier embedded in each payload build.
 versions:
+  v0:
+    build_id: null
+    c2: ["hxxp://45.61.182[.]54:8080/exfil", "hxxp://45.61.182[.]54:8081/exfil"]
+    channels: [http]
+    notes: "Precursor wave 24-29 Oct 2026: 80 payload commits from 7 accounts in 12 repositories (StepSecurity)."
   v1:
     build_id: "7e98da49"
     c2: ["hxxp://18.143.168[.]96:8080/exfil"]
@@ -61,19 +72,31 @@ affected:
     - {repo: "alimustafvi202/markazeilm", versions: [v2], evidence: "v2 payload commit 55d236daf99038e30d1e14ced041d672d4c7104b"}
     - {repo: "arunavamaiti/AIML", versions: [v3, v4], evidence: "v3 commit 1d5b63d498adeb1a6fb58a29d35f139fed99a547, v4 commit 54134ca5ab2ca88892043c0e9f5b63d94256dc28"}
     - {repo: "samuelbanapour/hopcli", versions: [v5], evidence: "v5 payload commit 8423e8709d5dfa3e5139a8b5808c62042aba9c9f"}
+    # StepSecurity, "Affected repositories and searches" (12-30 Nov 2026).
+    - {repo: "zerosoul/rc-bullets", versions: [], evidence: "npm-hook commit; run #63 deleted, reverted two minutes later (StepSecurity)"}
+    - {repo: "juejin-cn/repo-data", versions: [], evidence: "listed by StepSecurity"}
+    - {repo: "ipfs-shipyard/js-ipld-fixtures", versions: [], evidence: "listed by StepSecurity"}
+    - {repo: "drunomics/nuxtjs-drupal-ce", versions: [], evidence: "stealer commit pushed as drubot 9 Nov 09:17:23 UTC, 'ci: restore' 12 s later; run #1964 deleted (StepSecurity)"}
+    - {repo: "noushiFlex/am-i-cooked", versions: [], evidence: "listed by StepSecurity"}
+    - {repo: "PancrePal-xiaoyibao/MinerU-xyb", versions: [], evidence: "listed by StepSecurity"}
+    - {repo: "vkuznet/gocurl", versions: [], evidence: "malicious commit still live; Go pseudo-version v0.0.0-20261111095532-8d5aad0cb0da (StepSecurity)"}
+    - {repo: "brunoduc/cave", versions: [], evidence: "listed by StepSecurity"}
+    - {repo: "Kellie-Brighty/Suinicate", versions: [], evidence: "VS Code task payload, PolinRider overlap (StepSecurity)"}
+    - {repo: "EbukaLovesTech/2gether", versions: [], evidence: "probe PR #1 opened 11 Nov 10:02:50 UTC through the fly-io GitHub App (StepSecurity)", prs: [1]}
   # Every repository owned by these accounts is treated as affected.
   owners:
     - {owner: "appseed-projects5", repos: 272, note: "272 repositories hit"}
     - {owner: "appseed-projects6", repos: 270, note: "270 repositories hit"}
   # Owners with a partial public list: other repositories are flagged for verification (MEDIUM).
   partial_owners:
-    - {owner: "webdriverio", note: "selenium-standalone and about 20 other webdriverio repositories were reported affected; the full list is not public"}
+    - {owner: "webdriverio", note: "56 'chore: add ci helper' commits across 28 webdriverio repositories, pushed as wdio-bot (StepSecurity); the full list is not public"}
   # Artefacts built from affected repositories (used to find dependents). Secrets such as registry
   # tokens were reachable in those pipelines, so releases published inside the window need verifying.
   products:
     - {repo: "webdriverio/webdriverio", ecosystem: npm, names: ["webdriverio", "@wdio/*"]}
     - {repo: "webdriverio/selenium-standalone", ecosystem: npm, names: ["selenium-standalone"]}
     - {repo: "nextcloud/docker", ecosystem: docker, names: ["nextcloud", "library/nextcloud", "docker.io/library/nextcloud"]}
+    - {repo: "vkuznet/gocurl", ecosystem: go, names: ["github.com/vkuznet/gocurl"]}
   # Known payload commits (any of these in your history is a direct hit).
   payload_commits:
     - {sha: "2b1d615e88171519718b97126b01aafff79b2eaa", repo: "Alex0021/MOBR-Thymio-Time-Voyageurs", version: v1}
@@ -87,6 +110,10 @@ affected:
 # ---------------------------------------------------------------- Module 2: git / Azure Repos / Azure Pipelines
 git:
   pr_titles: ["docs: dependency audit notes"]
+  pr_bodies: ["Routine dependency audit notes"]
+  # The probe PR adds this two-line file on branch wfx-docs; probe_blobs are its git blob ids.
+  probe_files: ["docs/wfx-audit.md"]
+  probe_blobs: ["ee6e5addfe591923fc385553cb66cf0d25634a6b"]
   branch_patterns:
     - "^wfx-docs$"
     - "^chore/[a-z0-9]{8}$"
@@ -103,8 +130,19 @@ git:
   artifact_patterns: ["^wfx-loot-[0-9]+$"]
   cache_key_prefixes: ["wfx-"]
   step_summary_markers: ["<!--WFX-BEGIN-->"]
-  # Step names injected into existing workflows.
+  # Step names injected into existing workflows; the patterns cover the random 4-character suffix.
   step_names: ["Pass runtime", "Restore cache j632"]
+  step_name_patterns: ['^Restore cache [A-Za-z0-9]{4}$']
+  # Name of the added payload workflow / pipeline ("Dependency Audit x9k2").
+  pipeline_name_patterns: ['^Dependency Audit [A-Za-z0-9]{4}$']
+  # Commit / PR status descriptions written by the payload.
+  status_descriptions: ["wfx"]
+  # Progress lines the stealer prints to the job log (seen in nextcloud/docker run #2675): any of them in a
+  # pipeline log means the payload executed on that agent.
+  log_markers: ["memscan_files", "archive_bytes", "deliver_retry", "gcp_gcloud_auth_empty", "gcp_live token=",
+                "selfhosted_collected", "az_graph_token_fail", "oidc_discovery arn=", "exfil_no_runtime_vars"]
+  # Deleted runs leave gaps in per-pipeline run numbers ($(Rev:r)); a gap next to a suspicious commit is the signal.
+  run_gap_min_missing: 1
   # Docs-only probe PR burst (Module 9): this many docs-only PRs from at least this many
   # distinct accounts within this many hours.
   probe_burst: {min_prs: 3, min_accounts: 3, hours: 72}
@@ -114,11 +152,13 @@ files:
   name_patterns:
     - '(^|/)\.ci-[a-z0-9]{6}\.sh$'
     - '(^|/)build-audit-[a-z0-9]{6}\.ya?ml$'
-  example_names: [".ci-a4oytg.sh"]
+  example_names: [".ci-a4oytg.sh", ".ci-7arkno.sh", ".ci-cdvnwh.sh", ".ci-umshcm.sh"]
   sha256:
     - {sha256: "89695abb392d5cfd4972672961e644bb46baa98aa1ed7173c2a2816c762735cf", note: "payload script"}
   build_ids: {"7e98da49": v1, "5d493fb2": v2, "500cecaa": v3, "ed88e342": v4, "986335a4": v5}
-  strings: ["WF_CALLBACK", "WF_CTOKEN", "WF_SECRETS", "WF_VARS", "b42d70a7aab9140ca19e8249"]
+  # Exact strings; the two hex-like values are callback tokens (sent as t=), .wfx-$$ is the staging folder.
+  strings: ["WF_CALLBACK", "WF_CTOKEN", "WF_SECRETS", "WF_VARS", "WF_TG_BOTS", "b42d70a7aab9140ca19e8249", "15f44heehnax8jdf41yx", ".wfx-$$"]
+  string_patterns: ['\bWF_EXFIL_[A-Z0-9_]+']
   # Job / runtime tokens a payload reads to act as the pipeline (Azure Pipelines first).
   runtime_tokens: ["System.AccessToken", "SYSTEM_ACCESSTOKEN", "SYSTEM_OIDCREQUESTURI", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
   lifecycle_hooks: [preinstall, install, postinstall, prepare, prepack, postpack]
@@ -130,8 +170,11 @@ network:
     - {value: "18.143.168[.]96", port: 8080, path: "/exfil", version: v1}
     - {value: "153.75.82[.]159", port: 8080, path: "/exfil", version: v3}
     - {value: "127.0.0[.]1", port: 1, path: "/x", version: v4, port_required: true}
+    - {value: "45.61.182[.]54", port: 8080, path: "/exfil", version: v0}  # precursor; also used port 8081
+    # GhostAction-era collection server linked to the same accounts (StepSecurity).
+    - {value: "193.32.204[.]199", port: null, path: null, version: null}
   generic:
-    raw_ip_port: 8080
+    raw_ip_ports: [8080, 8081]
     exfil_path: "/exfil"
 
 # ---------------------------------------------------------------- Module 5: Telegram (detect only)
@@ -160,6 +203,8 @@ telegram:
     - 2001:b28:f23f::/48
     - 2001:67c:4e8::/48
     - 2a0a:f280::/32
+  # Bot IDs (the digits before ':') used by the campaign (StepSecurity); a token of one of these bots is CRITICAL.
+  campaign_bot_ids: ["8708988906", "9196217635", "9180059428", "8902935164", "8876515636"]
   # Bot IDs (the digits before ':') of your own legitimate bots; matches become INFO.
   allowed_bot_ids: []
 
@@ -169,12 +214,22 @@ packages:
     name: "digitalelvis/neuronai-studio"
     versions: ["3.14.3"]
     severity: critical
-    note: "Any machine or pipeline that installed (or opened) this version must be treated as compromised."
+    note: "Any machine or pipeline that installed (or opened) this version must be treated as compromised; pin 3.14.2 or earlier."
   - ecosystem: go
     name: "github.com/onuragtas/docker-env"
-    versions: ["v1.0.278", "v1.0.280"]
+    versions: ["v1.0.278", "v1.0.280", "v1.0.282"]
     severity: medium
     note: "The payload lives only in a workflow file of the module repository; consumers are likely unaffected - verify and move off these versions."
+  - ecosystem: go
+    name: "github.com/onuragtas/redock"
+    versions: ["v1.0.278", "v1.0.280", "v1.0.282"]
+    severity: medium
+    note: "github.com/onuragtas/docker-env renamed; same release tags - verify and move off these versions."
+  - ecosystem: go
+    name: "github.com/vkuznet/gocurl"
+    versions: ["v0.0.0-20261111095532-8d5aad0cb0da"]
+    severity: high
+    note: "Pseudo-version built from the malicious commit, which was still live at the last report - pin an earlier commit."
 
 # ---------------------------------------------------------------- Module 7: cloud persistence
 cloud:
@@ -183,11 +238,13 @@ cloud:
   aws:
     persistence_events: [CreateAccessKey, UpdateAssumeRolePolicy, CreateRole, CreateUser, CreateLoginProfile, UpdateLoginProfile, AttachUserPolicy, PutUserPolicy, AttachRolePolicy, PutRolePolicy, CreateOpenIDConnectProvider, AddClientIDToOpenIDConnectProvider]
     oidc_events: [AssumeRoleWithWebIdentity]
+    # Role sessions the payload opens with stolen credentials are named wfx-<pid>.
+    session_name_patterns: ['^wfx-']
   entra:
     fic_name_patterns: ["^wfx-ci-"]
     azure_cli_app_id: "04b07795-8ddb-461a-bbee-02f9e1bf7b46"
   gcp:
-    token_methods: ["GenerateAccessToken", "GenerateIdToken", "ExchangeToken"]
+    token_methods: ["GenerateAccessToken", "GenerateIdToken", "ExchangeToken", "SignJwt"]
   vault:
     login_paths: ['^auth/[^/]*(jwt|oidc|github)[^/]*/login', '^auth/[^/]+/login']
   kubernetes:

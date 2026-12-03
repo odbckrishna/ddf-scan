@@ -219,8 +219,16 @@ def _campaign_rules():
         rule("c2", "wfx C2 endpoint", "|".join(f"(?:{ep.regex.pattern})" for ep in iocs.endpoints), Severity.CRITICAL, mitre=("T1041", "T1567"))
     if iocs.tg_chat_ids:
         rule("tg-chat", "wfx Telegram chat ID", rf"(?<!\d)(?:{alt(iocs.tg_chat_ids)})(?!\d)", Severity.CRITICAL, mitre=("T1567",))
-    if iocs.step_names:
-        rule("step", "wfx injected step name", rf"(?im)^\s*-?\s*(?:name|displayName):\s*[\"']?(?:{alt(iocs.step_names)})[\"']?\s*$",
+    if iocs.string_res:
+        rule("string-pattern", "wfx payload variable", "|".join(f"(?:{rx.pattern})" for rx in iocs.string_res), Severity.HIGH)
+    if iocs.tg_campaign_bot_ids:
+        rule("tg-bot", "wfx campaign Telegram bot token", rf"(?<!\d)(?:{alt(sorted(iocs.tg_campaign_bot_ids))}):[A-Za-z0-9_-]{{20,}}",
+             Severity.CRITICAL, mitre=("T1567",))
+    names = [re.escape(s) for s in iocs.step_names]
+    # Anchored value patterns ('^Restore cache [A-Za-z0-9]{4}$') embedded in a name:/displayName: line.
+    names += [rx.pattern.removeprefix("^").removesuffix("$") for rx in iocs.step_name_res + iocs.pipeline_name_res]
+    if names:
+        rule("step", "wfx injected step or workflow name", rf"(?im)^\s*-?\s*(?:name|displayName):\s*[\"']?(?:{'|'.join(names)})[\"']?\s*$",
              Severity.HIGH, include=PIPELINE_GLOBS + ("*.github/workflows/*",))
     rule("ci-script", "Runs a .ci-xxxxxx.sh payload script", r"(?<![\w./-])\.ci-[a-z0-9]{6}\.sh\b", Severity.HIGH)
     if iocs.summary_markers:

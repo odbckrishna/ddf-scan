@@ -280,12 +280,17 @@ def cmd_iocs(args: argparse.Namespace) -> int:
     if args.show:
         print(yaml.safe_dump(iocs.raw, sort_keys=False, allow_unicode=True))
         return 0
-    print(f"IOC set {iocs.version} (sha256 {iocs.digest}) - window from {iocs.window_start.date()}")
+    print(f"IOC set {iocs.version} (sha256 {iocs.digest}) - window from {iocs.window_start.date()}, "
+          f"exact indicators from {iocs.campaign_start.date()} (precursor wave)")
     rows = [
         ("affected repositories", len(iocs.affected_repos)), ("campaign accounts", len(iocs.affected_owners)),
-        ("payload commits", len(iocs.payload_commits)), ("PR titles", len(iocs.pr_titles)), ("branch patterns", len(iocs.branch_res)),
+        ("payload commits", len(iocs.payload_commits)), ("PR titles / bodies", len(iocs.pr_titles) + len(iocs.pr_bodies)),
+        ("probe files / blobs", len(iocs.probe_files) + len(iocs.probe_blobs)), ("branch patterns", len(iocs.branch_res)),
+        ("commit messages", len(iocs.commit_messages)), ("step / pipeline names", len(iocs.step_names) + len(iocs.step_name_res) + len(iocs.pipeline_name_res)),
         ("file name patterns", len(iocs.file_name_res)), ("file hashes", len(iocs.sha256s)), ("build ids", len(iocs.build_ids)),
-        ("network endpoints", len(iocs.endpoints)), ("Telegram networks", len(iocs.tg_networks)), ("packages", len(iocs.packages)),
+        ("payload strings", len(iocs.strings) + len(iocs.string_res)), ("run-log markers", len(iocs.log_markers)),
+        ("network endpoints", len(iocs.endpoints)), ("Telegram networks", len(iocs.tg_networks)),
+        ("campaign Telegram bots", len(iocs.tg_campaign_bot_ids)), ("packages", len(iocs.packages)),
         ("payload versions", len(iocs.versions)),
     ]
     for name, n in rows:

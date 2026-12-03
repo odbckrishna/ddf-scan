@@ -26,6 +26,8 @@ _WHY = {401: "not authorised - sign in with Microsoft Entra ID", 403: "the signe
         404: "not found or not visible to this identity", 409: "not available", 410: "not available"}
 _BUILD_AUDIT = re.compile(r"(^|/)build-audit-[a-z0-9]{6}\.ya?ml$", re.I)
 _PR_REF = re.compile(r"^refs/pull/(\d+)/")
+# Run number with a trailing revision counter: 20261115.3 -> ("20261115.", 3). Plain numbers are skipped.
+_RUN_NUMBER = re.compile(r"^(.*\S[._-])(\d{1,6})$")
 SUMMARY_TYPE = "DistributedTask.Core.Summary"
 
 # Branch policy type ids (identical in every Azure DevOps organisation).
@@ -151,9 +153,12 @@ class RepoApiScanner:
         self._safe(["M2.1", "M2.2", "M9.4"], self._pulls)
         self._safe(["M2.2", "M9.6"], self._pushes)
         self._safe(["M2.5", "M9.5"], self._definitions)
-        probe = [p.get("pullRequestId") for p in self.prs
-                 if (p.get("title") or "").strip() in self.iocs.pr_titles or self.iocs.branch_match(_short(p.get("sourceRefName")))]
+        probe = [p.get("pullRequestId") for p in self.prs if self._is_probe(p)]
         return {"default_branch": f["default_branch"], "pr_numbers": sorted({int(x) for x in probe if x is not None})}
+
+    def _is_probe(self, pr: dict) -> bool:
+        """Campaign probe PR: exact title or description, or a campaign source branch (wfx-docs, chore/xxxxxxxx)."""
+        return bool(self.iocs.probe_pr_reason(pr) or self.iocs.branch_match(_short(pr.get("sourceRefName"))))
 
     def _fork(self) -> None:
         parent = self.meta.get("parentRepository") or {}
@@ -207,10 +212,11 @@ class RepoApiScanner:
             fork = ((pr.get("forkSource") or {}).get("repository") or {}).get("name")
             head = (pr.get("lastMergeSourceCommit") or {}).get("commitId")
             created = parse_time(pr.get("creationDate"))
-            if title in self.iocs.pr_titles:
+            why = self.iocs.probe_pr_reason(pr)
+            if why:
                 self.col.add(Finding(
-                    "M2.1", "high", f"Probe PR !{pid} '{title}'",
-                    f"Opened by {user} from {('fork ' + fork + ':') if fork else ''}{src} (status {pr.get('status')}). "
+                    "M2.1", "high", f"Probe PR !{pid} '{safe_evidence(title, 80)}'",
+                    f"Campaign {why}; opened by {user} from {('fork ' + fork + ':') if fork else ''}{src} (status {pr.get('status')}). "
                     "The account that opened it is compromised even if no pipeline ran the payload.",
                     source="Azure DevOps pull requests", url=self._pr_url(pid), time=pr.get("creationDate"), actor=user,
                     ref=pr.get("sourceRefName"), commit=head, data={"number": pid, "status": pr.get("status")},
@@ -304,7 +310,7 @@ class RepoApiScanner:
             t = parse_time(c.get("time"))
             if t:
                 self.suspicious_times.append((t, f"suspicious commit {c['sha'][:12]}"))
-        probe = [p for p in self.prs if (p.get("title") or "").strip() in self.iocs.pr_titles or self.iocs.branch_match(_short(p.get("sourceRefName")))]
+        probe = [p for p in self.prs if self._is_probe(p)]
         probe_ids = {str(p.get("pullRequestId")) for p in probe}
         probe_heads = {(p.get("lastMergeSourceCommit") or {}).get("commitId") for p in probe} - {None}
         self._safe(["M9.6"], lambda: self._default_pushes(git))
@@ -359,7 +365,10 @@ class RepoApiScanner:
     def _builds(self, sus_shas: set[str], probe_ids: set[str], probe_heads: set[str]) -> None:
         if not self.repo_id:
             raise NotAvailable(404, "repository id unknown", self.repo_url)
-        params = {"repositoryId": self.repo_id, "repositoryType": "TfsGit", "minTime": iso(self.opts.since),
+        # From the precursor wave on, so runs of precursor commits are found; uncorrelated deletions and gaps
+        # before --since are not reported.
+        start = min(self.opts.since, self.iocs.campaign_start)
+        params = {"repositoryId": self.repo_id, "repositoryType": "TfsGit", "minTime": iso(start),
                   "maxTime": iso(self.opts.until + timedelta(days=1)), "queryOrder": "queueTimeAscending",
                   "deletedFilter": "includeDeleted", "$top": 1000}
         builds = list(self.ado.values(f"{self.proj}/build/builds", params, limit=self.opts.max_builds))
@@ -369,20 +378,20 @@ class RepoApiScanner:
             if not b.get("deleted"):
                 did = (b.get("definition") or {}).get("id")
                 visible[did] = visible.get(did, 0) + 1
-        for d in self.definitions:
-            path = str((d.get("process") or {}).get("yamlFilename") or "")
-            if _BUILD_AUDIT.search(path):
-                n = visible.get(d.get("id"), 0)
-                self.col.add(Finding(
-                    "M2.5", "critical" if n else "high", f"Payload pipeline registered: {path.lstrip('/')}",
-                    f"Pipeline '{d.get('name')}' created {d.get('createdDate')} by {identity(d.get('authoredBy'))}; {n} run(s) still visible in the window"
-                    + ("" if n else " - runs were deleted or never shown") + ".",
-                    path=path.lstrip("/"), source="Azure DevOps pipelines", url=((d.get("_links") or {}).get("web") or {}).get("href"),
-                    time=d.get("createdDate"), actor=identity(d.get("authoredBy")),
-                ))
-                t = parse_time(d.get("createdDate"))
-                if t:
-                    self.suspicious_times.append((t, f"payload pipeline {path}"))
+        for d in self.payload_definitions():
+            path = str((d.get("process") or {}).get("yamlFilename") or "").lstrip("/")
+            n = visible.get(d.get("id"), 0)
+            what = path if _BUILD_AUDIT.search(path) else f"'{d.get('name')}'"
+            self.col.add(Finding(
+                "M2.5", "critical" if n else "high", f"Payload pipeline registered: {what}",
+                f"Pipeline '{d.get('name')}' ({path or 'no YAML path'}) created {d.get('createdDate')} by {identity(d.get('authoredBy'))}; "
+                f"{n} run(s) still visible" + ("" if n else " - runs were deleted or never shown") + ".",
+                path=path or None, source="Azure DevOps pipelines", url=((d.get("_links") or {}).get("web") or {}).get("href"),
+                time=d.get("createdDate"), actor=identity(d.get("authoredBy")),
+            ))
+            t = parse_time(d.get("createdDate"))
+            if t:
+                self.suspicious_times.append((t, f"payload pipeline {what}"))
         deleted = []
         for b in builds:
             sha = b.get("sourceVersion")
@@ -412,6 +421,8 @@ class RepoApiScanner:
             q = parse_time(b.get("queueTime")) or parse_time(b.get("deletedDate"))
             near = [why for t, why in windows if q and q - timedelta(minutes=10) <= t <= q + timedelta(hours=1)]
             near = near or ([f"suspicious commit {b['sourceVersion'][:12]}"] if b.get("sourceVersion") in sus_shas else [])
+            if not near and q is not None and q < self.opts.since:
+                continue  # precursor-period deletion with nothing to tie it to the campaign
             name = (b.get("definition") or {}).get("name")
             self.col.add(Finding(
                 "M2.5", "critical" if near else "medium",
@@ -421,12 +432,54 @@ class RepoApiScanner:
                 commit=b.get("sourceVersion"), source="Azure DevOps pipeline runs (deleted)", time=b.get("deletedDate") or b.get("queueTime"),
                 actor=identity(b.get("deletedBy")), data={"build_id": b.get("id"), "pipeline": name, "correlated": near[:10]},
             ))
-        self.col.facts["runs_in_window"] = len(builds) - len(deleted)
-        self.col.facts["deleted_runs"] = len(deleted)
-        self.col.cover("M2.5", f"{len(builds)} runs of {len(self.definitions)} pipeline(s), deleted runs included")
+        gaps = self._run_gaps(builds, sus_shas, windows)
+        in_window = [b for b in builds if (parse_time(b.get("queueTime")) or self.opts.since) >= self.opts.since]
+        self.col.facts["runs_in_window"] = sum(1 for b in in_window if not b.get("deleted"))
+        self.col.facts["deleted_runs"] = sum(1 for b in in_window if b.get("deleted"))
+        self.col.facts["run_number_gaps"] = gaps
+        self.col.cover("M2.5", f"{len(builds)} runs of {len(self.definitions)} pipeline(s), deleted runs and run-number gaps included")
+
+    def payload_definitions(self) -> list[dict]:
+        """Pipelines registered for the payload: build-audit-xxxxxx.yml or named 'Dependency Audit xxxx'."""
+        return [d for d in self.definitions
+                if _BUILD_AUDIT.search(str((d.get("process") or {}).get("yamlFilename") or "")) or self.iocs.pipeline_name_match(d.get("name"))]
+
+    def _run_gaps(self, builds: list[dict], sus_shas: set[str], windows: list[tuple[datetime, str]]) -> int:
+        """Deleted-and-purged runs leave holes in a pipeline's run numbers ($(Rev:r) in 20261115.3): the Azure DevOps form of
+        the 'missing run_number' check. Runs still listed as deleted fill their own number, so only purged runs show here."""
+        groups: dict[tuple, list[tuple[int, dict]]] = {}
+        for b in builds:
+            m = _RUN_NUMBER.match(str(b.get("buildNumber") or ""))
+            if m:
+                groups.setdefault(((b.get("definition") or {}).get("id"), m.group(1)), []).append((int(m.group(2)), b))
+        found = 0
+        for (_did, prefix), runs in groups.items():
+            runs.sort(key=lambda x: x[0])
+            for (r1, b1), (r2, b2) in zip(runs, runs[1:]):
+                missing = r2 - r1 - 1
+                if missing < self.iocs.run_gap_min_missing:
+                    continue
+                t1, t2 = parse_time(b1.get("queueTime")), parse_time(b2.get("queueTime"))
+                near = [why for t, why in windows if t1 and t2 and t1 - timedelta(minutes=10) <= t <= t2]
+                near += [f"suspicious commit {s[:12]}" for s in dict.fromkeys((b1.get("sourceVersion"), b2.get("sourceVersion"))) if s in sus_shas]
+                if not near and (t2 is None or t2 < self.opts.since):
+                    continue
+                name = (b1.get("definition") or {}).get("name")
+                gone = f"{prefix}{r1 + 1}" + (f" to {prefix}{r2 - 1}" if missing > 1 else "")
+                found += 1
+                self.col.add(Finding(
+                    "M2.5", "critical" if near else "medium", f"Run-number gap in '{name}': {gone} missing",
+                    f"Runs {b1.get('buildNumber')} ({b1.get('queueTime')}) and {b2.get('buildNumber')} ({b2.get('queueTime')}) exist, but {missing} run(s) "
+                    "between them are gone - deleted and purged, or removed by a retention policy. "
+                    + (f"Suspicious activity in that interval: {'; '.join(near[:4])}." if near else "Nothing suspicious correlates; check the audit log."),
+                    commit=b2.get("sourceVersion"), source="Azure DevOps pipeline runs (run numbers)", time=b1.get("queueTime"),
+                    url=((b2.get("_links") or {}).get("web") or {}).get("href"),
+                    data={"pipeline": name, "missing": missing, "between": [b1.get("buildNumber"), b2.get("buildNumber")], "correlated": near[:10]},
+                ))
+        return found
 
     def _interesting_builds(self, shas: set[str], probe_ids: set[str]) -> list[dict]:
-        payload = {d.get("id") for d in self.definitions if _BUILD_AUDIT.search(str((d.get("process") or {}).get("yamlFilename") or ""))}
+        payload = {d.get("id") for d in self.payload_definitions()}
 
         def hot(b: dict) -> bool:
             pr = str((b.get("triggerInfo") or {}).get("pr.number") or "")
@@ -452,8 +505,16 @@ class RepoApiScanner:
             for st in data.get("value") or []:
                 ctx = st.get("context") or {}
                 label = "/".join(x for x in (ctx.get("genre"), ctx.get("name")) if x) or "status"
-                if str(st.get("state", "")).lower() == "succeeded" and is_build_service(st.get("createdBy")):
-                    where = f"PR !{pr}" if pr else f"commit {str(sha)[:12]}"
+                where = f"PR !{pr}" if pr else f"commit {str(sha)[:12]}"
+                desc = str(st.get("description") or "").strip()
+                if desc.lower() in self.iocs.status_descriptions:
+                    self.col.add(Finding(
+                        "M2.6", "critical", f"Status '{label}' with the campaign description '{safe_evidence(desc, 40)}' on {where}",
+                        f"State {st.get('state')}, created {st.get('creationDate')} by {identity(st.get('createdBy'))}: the payload writes this status.",
+                        commit=sha, source="Azure DevOps statuses", time=st.get("creationDate"),
+                        url=st.get("targetUrl") or (self._pr_url(pr) if pr else f"{self.web}/commit/{sha}"), evidence=safe_evidence(desc),
+                    ))
+                elif str(st.get("state", "")).lower() == "succeeded" and is_build_service(st.get("createdBy")):
                     self.col.add(Finding(
                         "M2.6", "high", f"'succeeded' status '{label}' set by the build service on {where}",
                         f"Created {st.get('creationDate')} by {identity(st.get('createdBy'))}: a pipeline job token forged a passing check.",
@@ -521,6 +582,7 @@ class RepoApiScanner:
     def _logs(self, runs: list[dict]) -> str:
         markers = self.iocs.summary_markers or ["<!--WFX-BEGIN-->"]
         cache = [re.compile(rf"(?i)\bkey\b[^\n]{{0,80}}?{re.escape(p)}") for p in self.iocs.cache_prefixes or ["wfx-"]]
+        stealer = [(mk, re.compile(rf"(?<![A-Za-z0-9_]){re.escape(mk)}")) for mk in self.iocs.log_markers]
         scanned = 0
         for b in runs:
             data, _ = self.ado.get_optional(f"{self.proj}/build/builds/{b.get('id')}/logs")
@@ -547,6 +609,14 @@ class RepoApiScanner:
                 if any(rx.search(text) for rx in cache):
                     self.col.add(Finding("M2.8", "critical", f"wfx- cache key used in {where}", "The run saved or restored a campaign cache entry.",
                                          commit=sha, source="pipeline logs", url=web))
+                hits = [mk for mk, rx in stealer if rx.search(text)]
+                if hits:
+                    self.col.add(Finding(
+                        "M2.5", "critical", f"Stealer output in the log of {where}: {', '.join(hits[:4])}",
+                        "The payload's progress lines (memory scan, cloud token attempts, archive size, delivery) are in this job log: "
+                        "it executed on the agent with this pipeline's secrets.",
+                        commit=sha, source="pipeline logs", url=web, data={"markers": hits},
+                    ))
                 del text
         return f"; {scanned} pipeline log(s) read in memory, never stored"
 
@@ -571,12 +641,23 @@ class RepoApiScanner:
             names = [n for n in names if n]
             if names and all(classify(n) == "doc" or n.lower().endswith((".md", ".txt", ".rst")) for n in names):
                 docs_only.append({"number": pid, "user": identity(pr.get("createdBy")), "created_at": pr.get("creationDate"),
-                                  "title": pr.get("title"), "url": self._pr_url(pid), "repo": self.name.full})
+                                  "title": pr.get("title"), "description": pr.get("description"), "url": self._pr_url(pid),
+                                  "repo": self.name.full})
+            probe_files = sorted(n for n in names if n.lower() in self.iocs.probe_files)
+            if probe_files:
+                user = identity(pr.get("createdBy"))
+                self.col.add(Finding(
+                    "M2.1", "high", f"PR !{pid} adds the probe file {probe_files[0]}",
+                    f"Opened by {user} from {_short(pr.get('sourceRefName'))} (status {pr.get('status')}): the campaign's probe PR content. "
+                    "The account that opened it is compromised even if no pipeline ran the payload.",
+                    source="Azure DevOps pull requests", url=self._pr_url(pid), time=pr.get("creationDate"), actor=user,
+                    ref=pr.get("sourceRefName"), path=probe_files[0], data={"number": pid},
+                ))
         self.col.facts["docs_only_prs"] = docs_only
         found = burst(docs_only, cfg)
         if found:
             prs, accounts = found
-            campaign = any((p.get("title") or "").strip() in self.iocs.pr_titles for p in prs)
+            campaign = any(self.iocs.probe_pr_reason(p) for p in prs)
             self.col.add(Finding(
                 "M9.4", "high" if campaign else "medium", f"{len(prs)} docs-only PRs from {len(accounts)} accounts within {cfg['hours']}h",
                 "Probe pattern: harmless-looking documentation PRs test whether privileged pipelines run for outsiders. PRs: "

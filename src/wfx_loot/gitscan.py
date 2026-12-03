@@ -181,6 +181,8 @@ class GitScanner:
         self.versions: set[str] = set()
         self._dedupe: set[tuple] = set()
         self.since_ts = int(opts.since.timestamp())
+        # Exact campaign indicators count as in-campaign from the precursor wave on (24 Oct 2026), even with a later --since.
+        self.campaign_ts = int(min(opts.since, iocs.campaign_start).timestamp())
 
     # ------------------------------------------------------------------ helpers
 
@@ -327,11 +329,12 @@ class GitScanner:
                     version=e.get("version"), source="git history", url=self._url(c.sha), evidence=safe_evidence(c.subject),
                 ))
                 self._mark(c.sha, "known payload commit", e.get("version"))
+            self._probe_files(c)
             subj = c.subject.strip()
             if subj not in self.iocs.commit_messages:
                 continue
             touches_exec = any(classify(p) in _EXEC_CLASSES or self._payload_name(p) for _, p, _, _ in c.changes)
-            in_window = c.ctime >= self.since_ts - 86400
+            in_window = c.ctime >= self.campaign_ts - 86400
             if subj in strong:
                 sev = "high" if (in_window or touches_exec) else "medium"
             elif in_window:  # 'ci: restore' / 'ci: cleanup' are also ordinary messages
@@ -341,13 +344,32 @@ class GitScanner:
             touched = ", ".join(sorted({p for _, p, _, _ in c.changes})[:6]) or "(no file changes)"
             detail = f"Touches: {touched}"
             if not in_window:
-                detail += ". Predates the campaign window (commit dates can be forged - review if it touches CI files)."
+                detail += ". Predates the campaign (commit dates can be forged - review if it touches CI files)."
+            elif c.ctime < self.since_ts - 86400:
+                detail += ". Dated in the precursor wave (24-29 Oct 2026), before the main window."
             self._add(Finding(
                 "M2.3", sev, f"Campaign commit message '{subj}'", detail, commit=c.sha, time=iso(c.when), actor=c.author,
                 source="git history", url=self._url(c.sha), evidence=safe_evidence(f"{c.sha[:12]} {c.subject}"),
             ))
             if sev in ("high", "critical") or (in_window and touches_exec):
                 self._mark(c.sha, f"campaign commit message '{subj}'")
+
+    def _probe_files(self, c: CommitRec) -> None:
+        """The probe PR's file (docs/wfx-audit.md) or its exact blob anywhere in history: the probe was pushed here."""
+        for status, path, _old, new in c.changes:
+            if status == "D":
+                continue
+            exact = new.lower() in self.iocs.probe_blobs
+            if not exact and path.lower().lstrip("/") not in self.iocs.probe_files:
+                continue
+            self._add(Finding(
+                "M2.1", "high", f"Probe PR file {path} in commit {c.sha[:12]}" + (" (exact campaign content)" if exact else ""),
+                f"The campaign's probe PR adds {path} on branch wfx-docs; {c.author} pushed it {iso(c.when)}. "
+                "The account that pushed it is compromised even if no pipeline ran the payload.",
+                path=path, commit=c.sha, time=iso(c.when), actor=c.author, source="git history", url=self._url(c.sha),
+                evidence=safe_evidence(f"{c.sha[:12]} {c.subject}"), data={"blob": new, "exact": exact},
+            ))
+            self._mark(c.sha, f"probe PR file {path}")
 
     def _payload_name(self, path: str) -> bool:
         return any(rx.search(path) for rx in self.iocs.file_name_res)

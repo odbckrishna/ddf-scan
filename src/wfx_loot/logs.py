@@ -50,6 +50,8 @@ _REPO_SUB = re.compile(r"repo:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?=:|$|[\"'\s,])"
 _SC_SUB = re.compile(r"sc://([A-Za-z0-9][A-Za-z0-9._-]{0,49})/([^/\"',\r\n]+)/([^/\"',\r\n]+)")
 _IPV4 = re.compile(r"(?<![\d.])((?:\d{1,3}\.){3}\d{1,3})(?![\d.])")
 _TS = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?")
+# arn:aws:sts::123:assumed-role/<role>/<session>
+_ARN_SESSION = re.compile(r":assumed-role/([^/\s\"]+)/([^/\s\"]+)")
 
 
 @dataclass(frozen=True)
@@ -336,6 +338,7 @@ def _cloudtrail(text: str, name: str, ctx: LogContext) -> None:
     issuers = ctx.iocs.oidc_issuers
     persist = set((ctx.iocs.cloud.get("aws") or {}).get("persistence_events") or [])
     oidc: dict[tuple, dict] = {}
+    sessions: dict[tuple, dict] = {}
     for rec in iter_records(text):
         ev = rec.get("eventName")
         t = parse_time(rec.get("eventTime"))
@@ -347,6 +350,20 @@ def _cloudtrail(text: str, name: str, ctx: LogContext) -> None:
         resp = rec.get("responseElements") or {}
         failed = rec.get("errorCode")
         ipc = ctx.ip_class(ip)
+        # Sessions the payload opens with stolen credentials are named wfx-<pid>: the AssumeRole* call that opens one,
+        # and every later call made by assumed-role/<role>/wfx-<pid>.
+        arn = _ARN_SESSION.search(str((rec.get("userIdentity") or {}).get("arn") or ""))
+        opened = str(rp.get("roleSessionName") or "") if ev.startswith("AssumeRole") else ""
+        sess = opened or (arn.group(2) if arn else "")
+        wfx_session = bool(sess) and any(rx.search(sess) for rx in ctx.iocs.aws_session_res)
+        if wfx_session:
+            role = str(rp.get("roleArn") or "").rsplit("/", 1)[-1] if opened else arn.group(1)
+            s = sessions.setdefault((sess, role), {"first": t, "events": set(), "ips": set()})
+            s["first"] = min(s["first"], t)
+            s["events"].add(ev)
+            if ip:
+                s["ips"].add(ip)
+            from_ci = True  # severity: treat like a pipeline-token session
         if ev == "AssumeRoleWithWebIdentity":
             blob = json.dumps(rec).lower()
             issuer = next((i for i in issuers if i in blob), None)
@@ -390,6 +407,13 @@ def _cloudtrail(text: str, name: str, ctx: LogContext) -> None:
                 f"IAM persistence-type change by {actor} from {ip}" + (" (pipeline OIDC session)" if from_ci else "") + ".",
                 source=f"CloudTrail {name}", time=iso(t), actor=actor,
             ))
+    for (sess, role), s in sessions.items():
+        ctx.add(Finding(
+            "M7.3", "critical", f"AWS role session '{safe_evidence(sess, 40)}' on role {role or '?'} - campaign session naming",
+            f"Events {', '.join(sorted(s['events'])[:8])} from {', '.join(sorted(s['ips'])[:4]) or 'unknown IPs'}, first {iso(s['first'])}. "
+            "The wfx payload names the AWS sessions it opens with stolen pipeline credentials wfx-<pid>.",
+            source=f"CloudTrail {name}", time=iso(s["first"]), data={"session": sess, "role": role, "events": sorted(s["events"])},
+        ))
     for (sub, issuer, role, _), a in oidc.items():
         sev, why = ctx.oidc_severity(sub, a["ip"])
         ctx.add_sub(Finding(
@@ -753,7 +777,9 @@ def _ado_audit(text: str, name: str, ctx: LogContext) -> None:
 
 def _egress(text: str, name: str, ctx: LogContext) -> None:
     iocs = ctx.iocs
-    port = iocs.generic_port
+    ports = iocs.generic_ports or [iocs.generic_port]
+    # The separator before the port already rules out a longer number (18080); 1.2.3.4:8080 must match.
+    port_rx = re.compile(r"[:\s,=\"'](" + "|".join(str(p) for p in ports) + r")(?!\d)")
     agg: dict[tuple, dict] = {}
 
     def bump(key: tuple, sev: str, title: str, detail: str, line: str, t: datetime | None) -> None:
@@ -776,7 +802,9 @@ def _egress(text: str, name: str, ctx: LogContext) -> None:
         if iocs.exfil_path in low and re.search(r"\bpost\b", low):
             bump(("exfil",), "critical", f"POST to {iocs.exfil_path}", "Upload matching the campaign's exfiltration request.", line, t)
         ips = _IPV4.findall(line)
-        if re.search(rf"(?<!\d)[:\s,=\"']{port}(?!\d)", line):
+        pm = port_rx.search(line)
+        if pm:
+            port = pm.group(1)
             for ip in ips:
                 if iocs.endpoint_for_ip(ip):
                     continue
@@ -786,7 +814,7 @@ def _egress(text: str, name: str, ctx: LogContext) -> None:
                     pub = False
                 if pub and (f"{ip}:{port}" in line or re.search(rf"\b{port}\b", line)):
                     bump(("raw8080", ip), "medium", f"Egress to raw IP {safe_evidence(ip)} on port {port}",
-                         "Generic wfx exfil shape (raw IP, port 8080). Verify the destination.", line, t)
+                         f"Generic wfx exfil shape (raw IP, port {'/'.join(map(str, ports))}). Verify the destination.", line, t)
                     break
         for cid in iocs.tg_chat_ids:
             if cid in line:

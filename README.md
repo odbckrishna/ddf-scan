@@ -145,7 +145,7 @@ Findings are mapped to MITRE ATT&CK techniques and OWASP CI/CD risks (CICD-SEC-4
 
 ## wfx-loot: campaign scanner for Azure DevOps
 
-`wfx-loot` ships in the same package. It is a **defensive, read-only** detection and IOC scanner for the "wfx" CI-secret-stealer campaign (window from 2026-11-10) in Azure DevOps: Azure Repos history, Azure Pipelines (YAML, runs, logs, artifacts, run summaries), the Library, service connections, service hooks and the organisation audit log.
+`wfx-loot` ships in the same package. It is a **defensive, read-only** detection and IOC scanner for the "wfx" CI-secret-stealer campaign (main window from 2026-11-10; exact indicators from the 24 Oct 2026 precursor wave) in Azure DevOps: Azure Repos history, Azure Pipelines (YAML, runs, logs, artifacts, run summaries), the Library, service connections, service hooks and the organisation audit log.
 
 * It sends GET requests only: to `dev.azure.com` and `auditservice.dev.azure.com`, and to the npm registry when you opt in. Any other host or method is refused in code.
 * It never contacts Telegram or any IOC host, and never uses a secret it finds.
@@ -191,12 +191,12 @@ Missing user permissions do not break the scan: affected items are reported as "
 **What it checks (nine modules)**
 
 1. Affected repositories (seed list, campaign accounts, `affected_repos.csv`, repositories imported or mirrored from an affected GitHub repository, forks, dependents through pipeline `resources.repositories`, submodules and manifests).
-2. Git and Azure DevOps IOCs (probe PRs, campaign branches, sandwich commits, deleted runs and pipelines, forged statuses, `wfx-loot-<id>` artifacts, `wfx-` cache keys, run summaries).
-3. File IOCs (payload names, hashes, build IDs, strings, `convertToJson(variables)` / `toJSON(secrets)`, `System.AccessToken` and runtime tokens, `addSpnToEnvironment`, lifecycle hooks, `Agent.Worker` memory reads, injected steps).
-4. Network (C2 endpoints, raw-IP:8080 and `/exfil` uploads, agent egress).
-5. Telegram exfiltration paths, detected only and never contacted (chat IDs, Bot API calls, bot tokens, multipart uploads, agent egress).
+2. Git and Azure DevOps IOCs (probe PRs by title, body or their `docs/wfx-audit.md` file and blob; campaign branches; campaign commit subjects from 24 Oct; sandwich commits; deleted runs, run-number gaps left by purged runs and stealer output in run logs; `build-audit-*` and `Dependency Audit xxxx` pipelines; forged and `wfx` statuses; `wfx-loot-<id>` artifacts; `wfx-` cache keys; run summaries).
+3. File IOCs (payload names, hashes, build IDs, strings such as `WF_TG_BOTS`, `WF_EXFIL_*` and `.wfx-$$`, `convertToJson(variables)` / `toJSON(secrets)`, `System.AccessToken` and runtime tokens, `addSpnToEnvironment`, lifecycle hooks and npm scripts running `.ci-*.sh`, `Agent.Worker` memory reads, injected steps such as `Restore cache xxxx`).
+4. Network (C2 endpoints including the precursor and GhostAction-era servers, raw-IP:8080/8081 and `/exfil` uploads, agent egress).
+5. Telegram exfiltration paths, detected only and never contacted (chat IDs, Bot API calls, bot tokens with the campaign's bot IDs flagged critical, multipart uploads, agent egress).
 6. Packages (Packagist, Go, lockfile IOCs, window releases, new install scripts).
-7. Cloud persistence from log exports (AWS keys and trust policies, workload-identity-federation and OIDC role assumptions attributed to `sc://org/project/connection` subjects, Entra `wfx-ci-*` credentials, Azure CLI token reuse, GCP, Vault, Kubernetes).
+7. Cloud persistence from log exports (AWS keys and trust policies, `wfx-<pid>` role sessions, workload-identity-federation and OIDC role assumptions attributed to `sc://org/project/connection` subjects, Entra `wfx-ci-*` credentials, Azure CLI token reuse, GCP, Vault, Kubernetes).
 8. Exposure mapping (variable groups, secure files and service connections each pipeline can reach, job-token scope, `persistCredentials`, workload identity, credential classes, re-compromised repositories).
 9. Heuristics (macro funnels, fork builds with secrets, direct pushes and policy bypasses, new service hooks and extensions, token use from new IPs).
 
@@ -214,7 +214,7 @@ Missing user permissions do not break the scan: affected items are reported as "
 
 **Scale and resume.** Repositories are scanned in parallel (`--workers 4`). Azure DevOps throttling (`Retry-After`) pauses the scan, up to `--max-wait` seconds. If the scan has to stop, finished repositories are kept in `wfx-loot.state.json`, and `--resume` continues from there.
 
-**Updating IOCs.** IOCs live in [`src/wfx_loot/iocs.yaml`](src/wfx_loot/iocs.yaml), with network indicators stored defanged. You can merge additions without editing it: `--iocs my-update.yaml` unions lists and overrides scalars. DDF-Paw's WFX-015 check reads the same file.
+**Updating IOCs.** IOCs live in [`src/wfx_loot/iocs.yaml`](src/wfx_loot/iocs.yaml), with network indicators stored defanged. Sources: Endor Labs and StepSecurity's "Affected repositories and searches" (IOC set 2026.12.03-1). You can merge additions without editing it: `--iocs my-update.yaml` unions lists and overrides scalars. DDF-Paw's WFX-015 check reads the same file.
 
 **Azure Pipelines.** Inside a pipeline (`TF_BUILD=True`, or `--azure-pipelines`) wfx-loot also writes `##vso[task.logissue]` errors and warnings, uploads a markdown run summary and sets the output variable `wfxLootVerdict`.
 
