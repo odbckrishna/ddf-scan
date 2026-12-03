@@ -33,10 +33,10 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is requ
 
 SINCE = datetime(2026, 11, 10, tzinfo=timezone.utc)
 UNTIL = datetime(2026, 12, 3, tzinfo=timezone.utc)
-TOKEN = "pat" + "q" * 49  # fake 52-character Azure DevOps PAT
+TOKEN = "oauth" + "q" * 49  # fake Azure DevOps Bearer token
 ALL_IDS = {i.id for i in ITEMS}
 REPO_IDS = {i.id for i in ITEMS if i.scope != "env"}
-TOKEN_VARS = ("AZURE_DEVOPS_PAT", "AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN", "TF_BUILD", "AGENT_TEMPDIRECTORY")
+TOKEN_VARS = ("SYSTEM_ACCESSTOKEN", "TF_BUILD", "AGENT_TEMPDIRECTORY")
 
 
 def _cfg(root: Path, **kw) -> ScanConfig:
@@ -258,8 +258,8 @@ def test_only_get_requests_to_allow_listed_hosts(infected):
     assert all(q.url.params.get("api-version") for q in reqs)
     assert {(q.method, q.url.host) for q in infected["registry"]} == {("GET", "registry.npmjs.org")}
     assert not any("telegram" in str(q.url) for q in reqs + infected["registry"])
-    # the PAT travels as HTTP Basic (empty user) and never in a URL
-    assert all(q.headers.get("authorization", "").startswith("Basic ") for q in reqs)
+    # the OAuth token travels as a Bearer header and never in a URL
+    assert all(q.headers.get("authorization", "").startswith("Bearer ") for q in reqs)
     assert not any(TOKEN in str(q.url) for q in reqs)
 
 
@@ -427,23 +427,20 @@ def test_cli_scan_exit_codes_and_outputs(tmp_path, monkeypatch, capsys):
     assert cli_main(["scan", "--out", str(out)]) == 2  # nothing to scan
 
 
-def test_cli_token_from_environment_only(monkeypatch):
-    from wfx_loot.cli import _token, build_parser
+def test_cli_pipeline_token_from_environment_only(monkeypatch):
+    from wfx_loot.cli import _pipeline_token, build_parser
 
     for var in TOKEN_VARS:
         monkeypatch.delenv(var, raising=False)
-    args = build_parser().parse_args(["scan", "--org", "acme"])
-    assert _token(args) == (None, False)
+    monkeypatch.delenv("AZURE_DEVOPS_PAT", raising=False)
+    assert _pipeline_token() is None
     monkeypatch.setenv("SYSTEM_ACCESSTOKEN", "job")
-    assert _token(args) == ("job", True)  # the pipeline job token is a Bearer token
+    assert _pipeline_token() == "job"  # the pipeline job token is a Bearer token
     monkeypatch.setenv("AZURE_DEVOPS_PAT", "pat")
-    assert _token(args) == ("pat", False)  # a PAT wins and is sent as Basic
-    with pytest.raises(SystemExit):  # no abbreviations: --token is not --token-env
+    assert _pipeline_token() == "job"  # PAT environment variables are not consumed
+    with pytest.raises(SystemExit):
         build_parser().parse_args(["scan", "--org", "acme", "--token", "x"])
-    with pytest.raises(SystemExit):  # a token pasted where the variable name goes is refused, not echoed
-        build_parser().parse_args(["scan", "--org", "acme", "--token-env", TOKEN + "=="])
-    assert TOKEN not in capsys_text(lambda: build_parser().parse_args(["scan", "--token-env", TOKEN + "=="]))
-    assert build_parser().parse_args(["scan", "--token-env", "MY_PAT"]).token_env == "MY_PAT"
+    assert build_parser().parse_args(["scan", "--org", "acme", "--no-login"]).no_login
 
 
 def test_demo_command(tmp_path, monkeypatch, capsys):
@@ -516,7 +513,7 @@ def test_unauthenticated_org_listing_reports_the_reason(tmp_path):
     az = fx.FakeAzureDevOps()
     az.add("/acme/_apis/git/repositories", {"message": "auth"}, status=401)
     rep = Scan(_cfg(tmp_path, orgs=["acme"], ado_transport=az.transport(), no_clone=True)).run()
-    assert rep["repos"] == [] and any("AZURE_DEVOPS_PAT" in e for e in rep["errors"])
+    assert rep["repos"] == [] and any("sign in with Microsoft Entra ID" in e for e in rep["errors"])
 
 
 # ---------------------------------------------------------------------------- parsers / names / IOC file

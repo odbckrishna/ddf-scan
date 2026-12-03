@@ -12,7 +12,7 @@ Security scanner for Azure Repos. Pick repositories from your Azure DevOps organ
 * produces a scored report with charts, top anomalies and a **reviewer checklist** where each item is marked **Right ✓** or **Wrong ✗**, and
 * for several repositories at once, a **consolidated report**: portfolio score, a check × repository matrix, every anomaly, threat exposure per repository and the reviewers' **collective notes**.
 
-All analysis runs locally. **No LLM or other third-party service is called.** The only outbound connections go to the repository host you scan.
+All analysis runs locally, with no LLM calls. Azure DevOps scans connect to the repository host and Microsoft Entra sign-in; optional audit checks also call the Azure audit endpoint.
 
 ---
 
@@ -23,23 +23,24 @@ uv run ddf-paw                 # web UI on http://localhost:8080
 uv run ddf-paw demo --serve    # optional: scan a fictitious organization (5 synthetic repos), then open the UI with it browsable
 ```
 
-Set a PAT to unlock pull-request, push-log, policy and audit checks:
+Configure a Microsoft Entra application, then sign in from the browser to unlock the Azure DevOps API checks:
 
 ```bash
-export AZURE_DEVOPS_PAT=...     # Windows PowerShell: $env:AZURE_DEVOPS_PAT="..."
+export DDF_AZURE_CLIENT_ID=<application-client-id>
+export DDF_AZURE_TENANT_ID=<tenant-id>  # optional; defaults to organizations
 uv run ddf-paw
 ```
 
-PAT scopes:
+In Windows PowerShell, use `$env:DDF_AZURE_CLIENT_ID = "<application-client-id>"` and optionally `$env:DDF_AZURE_TENANT_ID = "<tenant-id>"`. Use your tenant ID for a single-tenant app; the default `organizations` authority is for work/school accounts across tenants.
 
-| Scope | Needed for |
-|---|---|
-| **Code (Read)** | Clone, pull requests, push log, policies. Required. |
-| **Project and Team (Read)** | Listing projects in the home-screen browser |
-| **User Profile (Read)** | Discovering your organizations automatically. This needs a PAT created for *All accessible organizations*. Alternatively, set `DDF_AZURE_ORGS` or type the organization name. |
-| **Read audit log** | The audit-trail check (AU-001) |
+Register the app as a public client and add the **Azure DevOps / user_impersonation** delegated permission. Configure these redirect URIs in the app registration:
 
-Without a PAT, public projects still work and the git-only checks run. Checks that need the API are marked *N/A* rather than passed.
+* **Single-page application:** `http://localhost:8080/` for the DDF-Paw web UI. For another host or port, set `DDF_AZURE_REDIRECT_URI` to the registered root URI.
+* **Mobile and desktop applications:** `http://localhost` for the command-line sign-in callback.
+
+Azure DevOps enforces the signed-in user's existing organization and project permissions. Both clients use authorization-code flow with PKCE. The web UI redeems the code in the browser and keeps access and refresh tokens in memory only; each API request forwards its access token to DDF-Paw, which does not persist it. The CLI opens the system browser and receives the callback on localhost. Use `--no-login` for public-project-only scans. In Azure Pipelines, the scoped `SYSTEM_ACCESSTOKEN` job token is used instead of interactive sign-in.
+
+For remote deployments, serve the UI over HTTPS and register that HTTPS callback URI; the default HTTP callback is intended for local use only.
 
 ### Scanning several repositories
 
@@ -66,7 +67,7 @@ Verdicts are stored per repository scan, so a note made in the consolidated view
 ```bash
 docker compose up --build       # or:
 docker build -t ddf-paw .
-docker run -p 8080:8080 -e AZURE_DEVOPS_PAT -v ddf-data:/data ddf-paw
+docker run -p 8080:8080 -e DDF_AZURE_CLIENT_ID -e DDF_AZURE_TENANT_ID -e DDF_AZURE_REDIRECT_URI -v ddf-data:/data ddf-paw
 ```
 
 The image runs `uv run ddf-paw` as a non-root user with `UV_NO_SYNC=1` / `UV_OFFLINE=1`, so nothing is resolved or downloaded at runtime. The compose file also makes the root filesystem read-only and drops all capabilities.
@@ -77,6 +78,8 @@ The image runs `uv run ddf-paw` as a non-root user with `UV_NO_SYNC=1` / `UV_OFF
 uv run ddf-paw scan https://dev.azure.com/org/project/_git/repo --json report.json --fail-on high
 uv run ddf-paw checks          # list all validations
 ```
+
+For Azure Repos, the CLI opens Microsoft sign-in automatically; use `--no-login` for public-only scans. In pipelines, map `$(System.AccessToken)` to `SYSTEM_ACCESSTOKEN` instead.
 
 `--fail-on` exits with code 2 when any finding is at or above that severity, so you can use the scan as a pipeline gate.
 
@@ -150,11 +153,12 @@ Findings are mapped to MITRE ATT&CK techniques and OWASP CI/CD risks (CICD-SEC-4
 * Repository text (commit messages, file names, log lines) is printed with `##vso[` defused, so a malicious commit cannot issue Azure Pipelines logging commands through the scanner's output.
 
 ```bash
-export AZURE_DEVOPS_PAT=...                                  # read-only PAT; never passed on the command line
+export DDF_AZURE_CLIENT_ID=<application-client-id>           # browser sign-in if not running in Azure Pipelines
+export DDF_AZURE_TENANT_ID=<tenant-id>                       # optional; defaults to organizations
 uv run wfx-loot scan --org my-org --since 2026-11-10         # every repository of an organisation
 uv run wfx-loot scan --project my-org/web                    # one project
 uv run wfx-loot scan --repo my-org/web/api --repo https://dev.azure.com/my-org/web/_git/site
-uv run wfx-loot scan --local ./api=my-org/web/api            # a local clone (no API needed; add a PAT for API checks)
+uv run wfx-loot scan --local ./api=my-org/web/api            # a local clone (no Azure API needed)
 uv run wfx-loot scan --org my-org --fetch-logs --logs cloudtrail:./exports/ct --logs ./exports/entra-signins.json \
                      --logs ado-audit:./exports/auditlog.csv --affected-csv affected_repos.csv --registry-lookups
 uv run wfx-loot checklist                                    # all 59 checklist items and 7 hardening controls
@@ -172,17 +176,17 @@ uv run wfx-loot demo                                         # sample data: a fi
 
 The planted scripts contain the campaign's indicators, but they exit on their first line, so the sample repositories are safe to keep. Rerunning the demo replaces only the folder it created.
 
-**Token.** The token is read from the environment only: `AZURE_DEVOPS_PAT`, then `AZURE_DEVOPS_EXT_PAT`, then `SYSTEM_ACCESSTOKEN` (the pipeline job token, sent as a Bearer token), or the variable named by `--token-env NAME`. Give the PAT read-only scopes:
+**Authentication.** Interactive runs use Microsoft Entra browser sign-in and PKCE with the Azure DevOps delegated `user_impersonation` permission. Azure DevOps applies the signed-in user's permissions; grant only the read access needed for the scan. Use `--no-login` to skip sign-in and scan only public projects. Azure Pipelines can provide its scoped `SYSTEM_ACCESSTOKEN`, which is sent as a Bearer token and needs the pipeline's Build Service identity to have the required read permissions.
 
-| Scope | Used for |
+| Azure DevOps permission | Used for |
 |---|---|
-| Code (Read) | repositories, clones, pull requests, pushes, statuses, branch policies |
-| Build (Read) | pipeline definitions, runs, deleted runs, logs, artifacts, run summaries, job-token settings |
-| Variable Groups (Read), Secure Files (Read), Service Connections (Read) | exposure mapping (which secrets and connections each pipeline can reach) |
-| Service Hooks (Read) | service-hook subscriptions created in the window (`--org` / `--project` only) |
-| Audit Log (Read) | run deletions, PAT/SSH-key creation and use, policy bypasses, new extensions and connections |
+| Read repositories | clones, pull requests, pushes, statuses, branch policies |
+| Read builds and pipeline resources | definitions, runs, deleted runs, logs, artifacts, run summaries, job-token settings |
+| Read variable groups, secure files and service connections | exposure mapping |
+| Read service hooks | subscriptions created in the window (`--org` / `--project` only) |
+| Read organization audit log | run deletions, PAT/SSH-key creation and use, policy bypasses, new extensions and connections |
 
-Missing scopes do not break the scan: the affected items are reported as "not checked" with the reason.
+Missing user permissions do not break the scan: affected items are reported as "not checked" with the reason.
 
 **What it checks (nine modules)**
 
@@ -214,14 +218,14 @@ Missing scopes do not break the scan: the affected items are reported as "not ch
 
 **Azure Pipelines.** Inside a pipeline (`TF_BUILD=True`, or `--azure-pipelines`) wfx-loot also writes `##vso[task.logissue]` errors and warnings, uploads a markdown run summary and sets the output variable `wfxLootVerdict`.
 
-* Map the PAT from a secret variable through `env:` (`AZURE_DEVOPS_PAT: $(WFX_LOOT_PAT)`); secret variables are never passed to scripts automatically.
+* Map `$(System.AccessToken)` into `SYSTEM_ACCESSTOKEN` through `env:`; grant the pipeline's Build Service identity only the required Azure DevOps read permissions.
 * Check out with `fetchDepth: 0` to scan the pipeline's own repository with `--local`.
 * A full scheduled example, which publishes the SARIF as `CodeAnalysisLogs` and the reports as a pipeline artifact, is in [`examples/wfx-loot-azure-pipelines.yml`](examples/wfx-loot-azure-pipelines.yml).
 
 **Docker:**
 
 ```bash
-docker run --rm -e AZURE_DEVOPS_PAT -v "$PWD/out:/out" ddf-paw uv run wfx-loot scan --org my-org --out /out
+docker run --rm -e SYSTEM_ACCESSTOKEN -v "$PWD/out:/out" ddf-paw uv run wfx-loot scan --org my-org --out /out
 ```
 
 The output folder must be writable by uid 10001.
@@ -232,14 +236,17 @@ The output folder must be writable by uid 10001.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `AZURE_DEVOPS_PAT` | — | PAT for clone and API (Code: Read; + Read audit log) |
+| `DDF_AZURE_CLIENT_ID` | — | Microsoft Entra public-client app ID for interactive sign-in |
+| `DDF_AZURE_TENANT_ID` | `organizations` | Entra tenant or authority for sign-in |
+| `DDF_AZURE_REDIRECT_URI` | `http://localhost:8080/` | Registered SPA redirect URI for the web UI |
+| `SYSTEM_ACCESSTOKEN` | — | Optional Azure Pipelines OAuth job token for CLI scans |
 | `DDF_GIT_TOKEN` / `DDF_GIT_USERNAME` | — / `x-access-token` | Credentials for non-Azure hosts |
 | `DDF_ALLOWED_HOSTS` | `dev.azure.com,*.visualstudio.com,github.com,gitlab.com,bitbucket.org` | Host allow-list (SSRF guard) |
 | `DDF_ALLOW_PRIVATE_HOSTS` | `0` | Allow hosts resolving to private IPs (on-prem servers) |
 | `DDF_HOST` / `DDF_PORT` | `0.0.0.0` / `8080` | Web server bind |
 | `DDF_DATA_DIR` | `.ddf_data` | SQLite database and temporary clones |
 | `DDF_BASIC_AUTH` | — | `user:password` to protect the UI and API |
-| `DDF_AZURE_ORGS` | — | Comma-separated organizations offered in the browser. When set, **only** these can be browsed or batch-scanned. When unset, organizations are discovered from the PAT. |
+| `DDF_AZURE_ORGS` | — | Comma-separated organizations offered in the browser. When set, **only** these can be browsed or batch-scanned. When unset, organizations are discovered from the signed-in user. |
 | `DDF_DEMO` | `0` | Adds the fictitious `acme-demo` organization (synthetic repositories, no network) to the browser |
 | `DDF_THREAT_PACKS` | `wfx_loot` | Enabled threat packs |
 | `DDF_STALE_DAYS` | `90` | Stale-branch threshold |
@@ -254,9 +261,9 @@ The output folder must be writable by uid 10001.
 
 ## Security design
 
-* **No AI or third-party calls.** The only outbound traffic is git and REST `GET` requests to the scanned host (plus `auditservice.dev.azure.com` for the audit log and `app.vssps.visualstudio.com` for organization discovery). The UI loads no CDN assets.
+* **No AI services or analytics.** Outbound traffic is limited to Microsoft Entra sign-in/token refresh and the Azure DevOps hosts needed for the scan. The UI loads no CDN assets.
 * **Browsing is constrained.** Organization names are validated, project and repository names are URL-encoded, and requests go only to `dev.azure.com`. Repository URLs for batch scans are built by the server, never taken from the browser.
-* **Hardened clone.** A bare fetch of `refs/heads/*` and `refs/tags/*` only, with no checkout. Hooks, filters, LFS smudge, credential helpers and the system and global git config are all disabled, and only HTTPS is allowed. The PAT is passed as an HTTP header through environment config, never on the command line, and is scrubbed from error messages.
+* **Hardened clone.** A bare fetch of `refs/heads/*` and `refs/tags/*` only, with no checkout. Hooks, filters, LFS smudge, credential helpers and the system and global git config are all disabled, and only HTTPS is allowed. The short-lived Entra access token is passed as a Bearer HTTP header through environment config, never on the command line, and is scrubbed from error messages.
 * **SSRF guard.** A host allow-list plus a block on private, loopback and link-local addresses.
 * **Secrets are never stored.** Findings keep a redacted preview (`AKIA…[20 chars]`) and a SHA-256 fingerprint.
 * **Web hardening.** Strict CSP (`default-src 'self'`, no inline script), `X-Frame-Options: DENY` and `nosniff`. All repository-supplied text is rendered as text, never HTML. CSV export is protected against formula injection. Basic auth is optional.
@@ -271,7 +278,7 @@ The output folder must be writable by uid 10001.
 | `PUT` | `/api/scans/{id}/verdicts/{item}` `{"verdict": "right" \| "wrong" \| null, "note": "..."}` | checklist decision |
 | `GET` | `/api/scans/{id}/checklist.csv` · `/report.json` | exports |
 | `DELETE` | `/api/scans/{id}` | delete |
-| `GET` | `/api/azure/orgs` | organizations (configured, discovered from the PAT, or demo) |
+| `GET` | `/api/azure/orgs` | organizations (configured, discovered from the signed-in user, or demo) |
 | `GET` | `/api/azure/projects?org=` | projects of an organization (cached for 5 minutes; `&refresh=1` to reload) |
 | `GET` | `/api/azure/repos?org=&project=A&project=B` | repositories of the selected projects (all projects if none are given) |
 | `POST` | `/api/batches` `{"org": "...", "repos": [{"project": "...", "name": "..."}]}` | scan several repositories → `{"id", "scan_ids"}` |

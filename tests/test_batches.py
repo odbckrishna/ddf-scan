@@ -115,7 +115,7 @@ def demo_app(tmp_path, monkeypatch):
 
     monkeypatch.setattr(demo_mod, "build_demo", fake_build_demo)
     monkeypatch.setattr(server_mod, "run_scan", fake_run_scan)
-    settings = Settings(data_dir=tmp_path, demo=True, azure_pat=None)
+    settings = Settings(data_dir=tmp_path, demo=True)
     return TestClient(server_mod.create_app(settings))
 
 
@@ -133,7 +133,7 @@ def test_demo_catalog_and_batch_flow(demo_app):
     c = demo_app
     orgs = c.get("/api/azure/orgs").json()
     assert {"name": "acme-demo", "source": "demo"} in orgs["orgs"]
-    assert orgs["discovery_error"]  # no PAT configured: the UI offers manual entry
+    assert orgs["discovery_error"]  # no sign-in configured: the UI offers manual entry
 
     projects = c.get("/api/azure/projects", params={"org": "acme-demo"}).json()["projects"]
     assert [p["name"] for p in projects] == ["Payments", "Platform", "Web"]
@@ -196,7 +196,7 @@ def test_org_validation_and_allowlist(tmp_path, monkeypatch):
     calls = []
 
     class FakeCatalog:
-        def __init__(self, org, pat, timeout, verify):
+        def __init__(self, org, token, timeout, verify):
             calls.append(org)
             self.org = org
 
@@ -227,3 +227,61 @@ def test_org_validation_and_allowlist(tmp_path, monkeypatch):
     # Demo organization is unavailable unless demo mode is on.
     assert c.get("/api/azure/projects", params={"org": "acme-demo"}).status_code == 403
     assert c.post("/api/batches", json={"org": "fabrikam", "repos": [{"project": "a", "name": "b"}]}).status_code == 403
+
+
+def test_microsoft_sso_token_is_forwarded_per_request(tmp_path, monkeypatch):
+    seen_tokens = []
+    scan_tokens = []
+
+    class FakeCatalog:
+        def __init__(self, org, token, timeout, verify):
+            seen_tokens.append(token)
+
+        def projects(self):
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(server_mod, "AzureCatalog", FakeCatalog)
+
+    def fake_run_scan(url, settings, progress=None, azure_client=None, scan_id=None):
+        scan_tokens.append(settings.azure_token)
+        report = fake_report("svc", "Core", 100, {"BR-002": "pass"}, [])
+        report["repo"]["url"] = url
+        return report
+
+    monkeypatch.setattr(server_mod, "run_scan", fake_run_scan)
+    settings = Settings(
+        data_dir=tmp_path,
+        azure_client_id="application-id",
+        azure_tenant_id="organizations",
+        azure_redirect_uri="http://testserver/",
+    )
+    app = server_mod.create_app(settings)
+    c = TestClient(app)
+    assert c.get("/api/meta").json()["azure_authenticated"] is False
+    assert c.get("/api/auth/config").json() == {
+        "configured": True,
+        "client_id": "application-id",
+        "tenant_id": "organizations",
+        "redirect_uri": "http://testserver/",
+        "scope": server_mod.ADO_SCOPE,
+    }
+
+    token = "delegated-access-token"
+    headers = {"X-Azure-DevOps-Token": token}
+    assert c.get("/api/meta", headers=headers).json()["azure_authenticated"] is True
+    assert c.get("/api/azure/projects", params={"org": "contoso"}, headers=headers).status_code == 200
+    assert seen_tokens == [token]
+    scan = c.post(
+        "/api/scans",
+        json={"url": "https://dev.azure.com/contoso/Core/_git/svc"},
+        headers=headers,
+    ).json()
+    deadline = time.time() + 5
+    while time.time() < deadline and c.get(f"/api/scans/{scan['id']}").json()["status"] != "done":
+        time.sleep(0.01)
+    assert scan_tokens == [token]
+    assert c.get("/api/azure/projects", params={"org": "contoso"}).status_code == 200
+    assert seen_tokens == [token, None]

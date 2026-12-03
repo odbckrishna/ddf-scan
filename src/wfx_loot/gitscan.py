@@ -98,12 +98,12 @@ def open_local(path: Path, work_dir: Path) -> tuple[GitRepo, Path | None]:
 
 
 def clone_azure(name: AdoName, dest: Path, token: str | None, pr_numbers: Iterable[int], timeout: int,
-                bearer: bool = False, env_dir: Path | None = None) -> tuple[GitRepo, list[str]]:
+                bearer: bool = True, env_dir: Path | None = None) -> tuple[GitRepo, list[str]]:
     """Bare clone of every branch and tag of an Azure Repos repository, plus the merge refs of the
     given pull requests (refs/pull/<id>/merge, which also carry commits of fork pull requests).
 
     The token travels in an http.extraHeader set through the environment, never in the URL or on
-    the command line: a PAT as HTTP Basic (empty user), System.AccessToken as a Bearer token.
+    the command line. Microsoft Entra and pipeline OAuth tokens use the Bearer scheme.
     """
     header = None
     if token:

@@ -2,11 +2,9 @@
 #
 # Commit this file to the repository that holds DDF-Paw / wfx-loot and create a pipeline from it.
 # Setup:
-#   1. Create a PAT with read-only scopes: Code (Read), Build (Read), Variable Groups (Read),
-#      Service Connections (Read), Secure Files (Read), Service Hooks (Read) and, for the audit log, Audit Log (Read).
-#   2. Store it as the SECRET pipeline variable WFX_LOOT_PAT (pipeline settings > Variables, "Keep this value secret").
-#      Secret variables are not given to scripts automatically: it is mapped below through `env:` only.
-#   3. Set the pipeline variable WFX_LOOT_ORG to your organisation name.
+#   1. Grant the pipeline's Build Service identity read access to the required Azure DevOps resources
+#      and the organisation audit log.
+#   2. Set the pipeline variable WFX_LOOT_ORG to your organisation name.
 #
 # The scan only sends GET requests to dev.azure.com and auditservice.dev.azure.com. It never contacts
 # Telegram or any IOC host and never uses a secret it finds; every secret-like value is masked in the reports.
@@ -50,7 +48,7 @@ steps:
     name: wfxloot
     displayName: wfx-loot scan
     env:
-      AZURE_DEVOPS_PAT: $(WFX_LOOT_PAT)
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
       WFX_LOOT_ORG: $(WFX_LOOT_ORG)
 
   # SARIF for the "SARIF SAST Scans Tab" extension, which reads the CodeAnalysisLogs artifact.

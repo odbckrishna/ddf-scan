@@ -194,7 +194,7 @@ _content_check("WFX-009", "Repository mirroring & data staging", "Pushing --mirr
 # those projects, and the payload runs just as well in Azure Pipelines.
 
 _WFX_REC = ("Treat every pipeline that ran this code as compromised: remove the payload and its persistence, rotate every secret "
-            "the pipeline could read, and run `uv run wfx-loot scan --repo <org>/<project>/<repo>` (Azure DevOps PAT in AZURE_DEVOPS_PAT) "
+            "the pipeline could read, and run `uv run wfx-loot scan --repo <org>/<project>/<repo>` (Microsoft Entra sign-in or the pipeline OAuth token) "
             "for the full campaign checklist: pipeline runs, artifacts, run summaries, service connections and the audit log.")
 # IOC lists (like wfx_loot's own iocs.yaml) and documentation would match by design.
 _WFX_EXCLUDE = _NOT_DATA + ("*iocs.yaml", "*iocs.yml", "*.ioc", "*.ioc.*")

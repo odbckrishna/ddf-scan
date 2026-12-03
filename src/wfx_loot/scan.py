@@ -63,7 +63,7 @@ class ScanConfig:
     repos: list[str] = field(default_factory=list)  # "org/project/repo" or Azure Repos URLs
     locals: list[str] = field(default_factory=list)  # "PATH" or "PATH=org/project/repo"
     token: str | None = None
-    bearer: bool = False  # token is the pipeline job token (System.AccessToken), not a PAT
+    bearer: bool = True  # Entra and pipeline OAuth access tokens use Bearer authentication
     workers: int = 4
     include_forks: bool = True
     include_disabled: bool = True
@@ -260,7 +260,7 @@ class Scan:
         try:
             items = list(self.ado.values(self.ado.url(org, path), {"includeHidden": "true"}, optional=True))
         except NotAvailable as exc:
-            why = "authentication required - set AZURE_DEVOPS_PAT" if exc.status == 401 else "not found or not visible to this token"
+            why = "authentication required - sign in with Microsoft Entra ID" if exc.status == 401 else "not found or not visible to this identity"
             self.errors.append(f"{where}: repository listing failed ({exc.status}: {why})")
             return
         except AzureError as exc:
@@ -591,7 +591,7 @@ class Scan:
                     break
                 params["continuationToken"] = token
         except NotAvailable as exc:
-            self.env.skip("M9.8", f"{org}: audit log not readable (HTTP {exc.status}; needs the 'View audit log' permission and the Read Audit Log PAT scope)"
+            self.env.skip("M9.8", f"{org}: audit log not readable (HTTP {exc.status}; needs the organization audit-log permission)"
                                   " - export it from Organisation settings -> Auditing and pass --logs")
             return
         ctx.current_org = org
@@ -723,7 +723,7 @@ class Scan:
                 "locals": [s.split("=", 1)[-1] if "=" in s else Path(s).name for s in cfg.locals],
                 "logs": [Path(s.split(":", 1)[-1] if re.match(r"^[a-z0-9-]+:", s) else s).name for s in cfg.log_paths],
                 "affected_csv": Path(cfg.affected_csv).name if cfg.affected_csv else None, "ioc_files": [Path(x).name for x in cfg.ioc_files],
-                "token": bool(cfg.token), "auth": ("job token" if cfg.bearer else "PAT") if cfg.token else None, "api": ADO_WEB,
+                "token": bool(cfg.token), "auth": "Bearer" if cfg.token else None, "api": ADO_WEB,
                 "clone": not cfg.no_clone, "deep_history": cfg.deep_history,
                 "fetch_logs": cfg.fetch_logs, "registry_lookups": cfg.registry_lookups, "workers": cfg.workers,
                 "resumed": sum(1 for r in results if r.resumed), "pending": sorted(pending),

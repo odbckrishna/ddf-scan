@@ -7,6 +7,7 @@
   const C = window.Charts;
   const state = {
     meta: null, scanId: null, scan: null, report: null, byId: {}, tab: "overview",
+    azureToken: null, azureRefreshToken: null, azureExpiresAt: 0, azureRefreshPromise: null,
     poll: null, open: new Set(), f: {},
     // Reviewer verdicts per scan: vmap[scanId][itemId] = {verdict, note, updated_at}.
     vmap: {},
@@ -138,11 +139,134 @@
   const when = (iso) => h("span", { title: fmtDate(iso), class: "nowrap" }, rel(iso));
 
   async function api(path, opts) {
-    const res = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}));
+    const headers = Object.assign({ "Content-Type": "application/json" }, (opts && opts.headers) || {});
+    const token = await azureAccessToken();
+    if (token) headers["X-Azure-DevOps-Token"] = token;
+    const res = await fetch(path, Object.assign({}, opts || {}, { headers }));
     let body = null;
     try { body = await res.json(); } catch (_) { /* empty */ }
     if (!res.ok) throw new Error((body && body.detail && (typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail))) || "Request failed (" + res.status + ")");
     return body;
+  }
+
+  function base64Url(bytes) {
+    let binary = "";
+    bytes.forEach((value) => { binary += String.fromCharCode(value); });
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  async function getAzureAuthConfig() {
+    const response = await fetch("/api/auth/config");
+    if (!response.ok) throw new Error("Unable to load Microsoft sign-in configuration.");
+    const config = await response.json();
+    if (!config.configured) throw new Error("Set DDF_AZURE_CLIENT_ID to enable Microsoft sign-in.");
+    return config;
+  }
+
+  async function requestAzureToken(tenant, fields) {
+    const response = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(fields),
+    });
+    let result = null;
+    try { result = await response.json(); } catch (_) { /* invalid response */ }
+    if (!response.ok || !result || typeof result.access_token !== "string" || !result.access_token) {
+      throw new Error("Microsoft sign-in failed (HTTP " + response.status + ").");
+    }
+    const lifetime = Number(result.expires_in);
+    if (!Number.isFinite(lifetime) || lifetime <= 0) throw new Error("Microsoft sign-in returned an invalid token lifetime.");
+    state.azureToken = result.access_token;
+    state.azureRefreshToken = result.refresh_token || state.azureRefreshToken;
+    state.azureExpiresAt = Date.now() + lifetime * 1000;
+  }
+
+  async function azureAccessToken() {
+    if (!state.azureToken) return null;
+    if (Date.now() < state.azureExpiresAt - 60000) return state.azureToken;
+    if (!state.azureRefreshToken) {
+      clearAzureAuth();
+      return null;
+    }
+    if (!state.azureRefreshPromise) {
+      state.azureRefreshPromise = (async () => {
+        try {
+          const config = await getAzureAuthConfig();
+          await requestAzureToken(config.tenant_id, {
+            client_id: config.client_id,
+            grant_type: "refresh_token",
+            refresh_token: state.azureRefreshToken,
+            scope: config.scope + " offline_access",
+          });
+          return state.azureToken;
+        } catch (_) {
+          clearAzureAuth();
+          toast("Microsoft sign-in expired. Sign in again to access private repositories.");
+          return null;
+        } finally {
+          state.azureRefreshPromise = null;
+        }
+      })();
+    }
+    return state.azureRefreshPromise;
+  }
+
+  function clearAzureAuth() {
+    state.azureToken = null;
+    state.azureRefreshToken = null;
+    state.azureExpiresAt = 0;
+    if (state.meta) {
+      state.meta.azure_authenticated = false;
+      renderTopbar();
+    }
+  }
+
+  async function beginAzureSignIn() {
+    const config = await getAzureAuthConfig();
+    const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+    const challenge = base64Url(new Uint8Array(digest));
+    const authState = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    sessionStorage.setItem("ddf-oauth-transaction", JSON.stringify({
+      state: authState, verifier, clientId: config.client_id, tenantId: config.tenant_id,
+      redirectUri: config.redirect_uri, scope: config.scope,
+    }));
+    const authorize = new URL(`https://login.microsoftonline.com/${encodeURIComponent(config.tenant_id)}/oauth2/v2.0/authorize`);
+    authorize.search = new URLSearchParams({
+      client_id: config.client_id,
+      response_type: "code",
+      redirect_uri: config.redirect_uri,
+      response_mode: "query",
+      scope: config.scope + " offline_access",
+      state: authState,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    });
+    location.assign(authorize);
+  }
+
+  async function finishAzureSignIn() {
+    const params = new URLSearchParams(location.search);
+    const code = params.get("code");
+    const oauthError = params.get("error");
+    if (!code && !oauthError) return;
+    history.replaceState(null, "", location.pathname + location.hash);
+    let transaction = null;
+    try {
+      transaction = JSON.parse(sessionStorage.getItem("ddf-oauth-transaction") || "null");
+      sessionStorage.removeItem("ddf-oauth-transaction");
+    } catch (_) { /* no stored PKCE transaction */ }
+    if (oauthError || !code || !transaction || params.get("state") !== transaction.state) {
+      throw new Error("Microsoft sign-in was cancelled or its state could not be verified.");
+    }
+    await requestAzureToken(transaction.tenantId, {
+      client_id: transaction.clientId,
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: transaction.redirectUri,
+      code_verifier: transaction.verifier,
+      scope: transaction.scope + " offline_access",
+    });
   }
 
   let toastTimer = null;
@@ -169,10 +293,18 @@
     const right = document.getElementById("topbar-right");
     const m = state.meta || {};
     const dark = document.documentElement.getAttribute("data-theme") === "dark";
+    const auth = m.azure_authenticated;
     put(right, 
-      h("span", { class: "pill", title: "All analysis runs on this server. No LLM or third-party services are called." }, icon("lock"), "Offline analysis · no AI calls"),
-      h("span", { class: "pill", title: m.azure_pat_configured ? "AZURE_DEVOPS_PAT is set" : "Set AZURE_DEVOPS_PAT to unlock pull request, push-log and policy checks" },
-        h("span", { class: "dot " + (m.azure_pat_configured ? "on" : "off") }), "Azure DevOps PAT " + (m.azure_pat_configured ? "configured" : "not set")),
+      h("span", { class: "pill", title: "Analysis runs on this server; Microsoft Entra is contacted only for sign-in." }, icon("lock"), "Local analysis · no AI calls"),
+      h("span", { class: "pill", title: auth ? "Signed in with Microsoft Entra ID" : "Microsoft Entra sign-in is required for private repositories" },
+        h("span", { class: "dot " + (auth ? "on" : "off") }), auth ? "Microsoft signed in" : "Microsoft not signed in"),
+      m.azure_sso_configured
+        ? auth
+          ? h("button", { class: "btn ghost sm", onclick: () => { clearAzureAuth(); renderTopbar(); toast("Signed out."); } }, "Sign out")
+          : h("button", { class: "btn primary sm", onclick: async () => {
+            try { await beginAzureSignIn(); } catch (error) { toast(error.message); }
+          } }, "Sign in")
+        : h("span", { class: "pill", title: "Set DDF_AZURE_CLIENT_ID to enable Microsoft Entra sign-in" }, "SSO not configured"),
       h("button", {
         class: "btn ghost icon-only", "aria-label": dark ? "Switch to light theme" : "Switch to dark theme", title: "Toggle theme",
         onclick: () => { applyTheme(dark ? "light" : "dark"); renderTopbar(); rerender(); },
@@ -472,7 +604,7 @@
     orgInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); useOrg(); } });
     const orgFooter = h("div", { class: "dd-footer" }, h("span", { class: "faint" }, "Other organization"), h("div", { class: "dd-footer-row" }, orgInput, h("button", { type: "button", class: "btn sm", onclick: useOrg }, "Open")));
 
-    const SOURCE = { demo: "Fictitious demo organization", config: "Configured on the server", pat: "Discovered from the server's PAT", manual: "Entered manually" };
+    const SOURCE = { demo: "Fictitious demo organization", config: "Configured on the server", sso: "Discovered from Microsoft sign-in", manual: "Entered manually" };
     const orgDD = dropdown({
       label: "Organization", icon: "building",
       options: () => {
@@ -951,7 +1083,7 @@
     const prs = r.pull_requests;
     const completed = prs.filter((p) => p.status === "completed");
     const rate = (flag) => completed.length ? Math.round((completed.filter((p) => p.flags.includes(flag)).length / completed.length) * 1000) / 10 : 0;
-    const prCard = chartCard("Pull request outcomes", caps().has("prs") ? `${n(prs.length)} pull requests` : "Requires the Azure DevOps API (set AZURE_DEVOPS_PAT)",
+    const prCard = chartCard("Pull request outcomes", caps().has("prs") ? `${n(prs.length)} pull requests` : "Requires Microsoft Entra sign-in",
       (el) => {
         C.segmented(el, prParts, { ariaLabel: "Pull requests by status", emptyText: "No pull request data" });
         if (completed.length) {
@@ -1185,7 +1317,7 @@
         seg([["all", "All", c.all], ["feature", "Feature/fix", c.feature], ["active", "Active", c.active], ["stale", "Stale", c.stale], ["merged", "Merged", c.merged], ["deleted", "Deleted", c.deleted]], f.bv || "all", (v) => { f.bv = v; renderReport(); }),
         searchBox(f.bq, "Search branches or people", (v) => { f.bq = v; draw(); }),
       ),
-      caps().has("pushes") ? null : h("div", { class: "banner" }, icon("info"), h("div", {}, "Deleted branches are inferred from merge history. Connect the Azure DevOps API (AZURE_DEVOPS_PAT) to read the authoritative push log: who deleted which branch, when, and whether it was merged.")),
+      caps().has("pushes") ? null : h("div", { class: "banner" }, icon("info"), h("div", {}, "Deleted branches are inferred from merge history. Sign in with Microsoft to read the authoritative push log: who deleted which branch, when, and whether it was merged.")),
       body,
     );
     draw();
@@ -1196,7 +1328,7 @@
     const f = state.f;
     const prs = r.pull_requests;
     if (!caps().has("prs")) {
-      put(root, h("div", { class: "card empty" }, icon("pr"), h("div", {}, h("b", {}, "Pull request data needs the Azure DevOps API."), h("p", {}, "Set AZURE_DEVOPS_PAT (scope: Code — Read) on the server and re-scan to track every pull request, reviewer vote and completion option."))));
+      put(root, h("div", { class: "card empty" }, icon("pr"), h("div", {}, h("b", {}, "Pull request data needs the Azure DevOps API."), h("p", {}, "Sign in with Microsoft and re-scan to track every pull request, reviewer vote and completion option."))));
       return;
     }
     const sc = counts(prs, "status");
@@ -1235,7 +1367,7 @@
     const f = state.f;
     const ev = r.ref_events;
     if (!caps().has("pushes")) {
-      put(root, h("div", { class: "card empty" }, icon("push"), h("div", {}, h("b", {}, "The push log needs the Azure DevOps API."), h("p", {}, "With AZURE_DEVOPS_PAT set, every branch/tag creation, update, deletion and force push is replayed with who and when."))));
+      put(root, h("div", { class: "card empty" }, icon("push"), h("div", {}, h("b", {}, "The push log needs the Azure DevOps API."), h("p", {}, "After Microsoft sign-in, every branch/tag creation, update, deletion and force push is replayed with who and when."))));
       return;
     }
     const LABEL = { create: "created", delete: "deleted", update: "updated", force: "force-pushed" };
@@ -1959,6 +2091,7 @@
 
   // ================================================================== boot
   async function boot() {
+    try { await finishAzureSignIn(); } catch (error) { toast(error.message); }
     try { state.meta = await api("/api/meta"); } catch (_) { state.meta = null; }
     window.addEventListener("hashchange", route);
     route();

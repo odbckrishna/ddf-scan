@@ -5,9 +5,10 @@ services:
     ports:
       - "8080:8080"
     environment:
-      # Code (Read) scope. Add "Read audit log" to enable the audit-trail check.
-      AZURE_DEVOPS_PAT: ${AZURE_DEVOPS_PAT:-}
-      # Organizations offered in the home-screen browser (empty = discover from the PAT).
+      DDF_AZURE_CLIENT_ID: ${DDF_AZURE_CLIENT_ID:-}
+      DDF_AZURE_TENANT_ID: ${DDF_AZURE_TENANT_ID:-organizations}
+      DDF_AZURE_REDIRECT_URI: ${DDF_AZURE_REDIRECT_URI:-http://localhost:8080/}
+      # Organizations offered in the home-screen browser (empty = discover from the signed-in user).
       DDF_AZURE_ORGS: ${DDF_AZURE_ORGS:-}
       # Hosts that may be scanned (SSRF guard). Add your Azure DevOps Server host for on-prem.
       DDF_ALLOWED_HOSTS: ${DDF_ALLOWED_HOSTS:-dev.azure.com,*.visualstudio.com}

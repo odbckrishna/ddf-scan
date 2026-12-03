@@ -15,7 +15,7 @@ from wfx_loot.mask import scrub
 from wfx_loot.models import FAIL, NA, PASS, SEVERITIES, Collector, Finding, iso, max_sev, sev_rank
 
 _NEEDS = {
-    "api": "needs the Azure DevOps API (set AZURE_DEVOPS_PAT; see the README for the read scopes)",
+    "api": "needs the Azure DevOps API (sign in with Microsoft Entra ID; see the README for setup)",
     "git": "repository content was not scanned (not cloned / no local path)",
     "logs": "no matching log export supplied (--logs / --cloudtrail / ...)",
     "registry": "registry lookups are off (opt-in --registry-lookups)",

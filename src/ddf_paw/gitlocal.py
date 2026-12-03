@@ -384,7 +384,7 @@ def clone_mirror(clone_url: str, dest: Path, env: dict[str, str], timeout: int, 
         lowered = err.lower()
         if "authentication" in lowered or "403" in lowered or "401" in lowered or "could not read username" in lowered:
             raise GitError(
-                "Clone was refused: authentication required. Set AZURE_DEVOPS_PAT (Code: Read) or DDF_GIT_TOKEN. "
+                "Clone was refused: authentication required. Sign in with Microsoft Entra ID (Code: Read) or set DDF_GIT_TOKEN. "
                 f"Details: {err[:300]}"
             )
         if "not found" in lowered or "does not exist" in lowered or "does not appear to be a git repository" in lowered:

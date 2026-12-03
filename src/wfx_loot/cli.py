@@ -10,8 +10,7 @@
 
 Read-only: GET requests to Azure DevOps (dev.azure.com, auditservice.dev.azure.com) and, opt-in, the
 npm registry only. Telegram and IOC hosts are never contacted and discovered secrets are never used.
-The token is read from an environment variable - AZURE_DEVOPS_PAT, AZURE_DEVOPS_EXT_PAT, or the
-pipeline job token SYSTEM_ACCESSTOKEN (or --token-env NAME) - never from the command line.
+Azure DevOps access uses Microsoft Entra browser sign-in, or the pipeline job token SYSTEM_ACCESSTOKEN.
 """
 
 from __future__ import annotations
@@ -19,7 +18,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -29,6 +27,7 @@ from wfx_loot import __version__, outputs
 from wfx_loot.checklist import HARDENING, ITEMS, MODULES
 from wfx_loot.iocs import IOCError, load_iocs
 from wfx_loot.models import sev_rank
+from ddf_paw.azure_auth import AzureOAuthError, interactive_access_token
 
 FORMATS = ("console", "json", "sarif", "html")
 _DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
@@ -59,13 +58,6 @@ def _formats(value: str) -> list[str]:
     return out
 
 
-def _env_name(value: str) -> str:
-    """--token-env takes a variable NAME; refuse anything else so a token pasted there is never kept or echoed."""
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", value or ""):
-        raise argparse.ArgumentTypeError("expects the NAME of an environment variable (for example AZURE_DEVOPS_PAT), not a token")
-    return value
-
-
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="wfx-loot", allow_abbrev=False, description="Read-only detection and IOC scanner for the 'wfx' CI-secret-stealer campaign in Azure DevOps "
                                                              "(Azure Repos, Azure Pipelines, organisation audit log) and exported cloud logs.")
@@ -88,8 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--since", metavar="DATE", help="window start (default: campaign start from iocs.yaml, 2026-11-10)")
     w.add_argument("--until", metavar="DATE", help="window end (default: now)")
     g = s.add_argument_group("Azure DevOps")
-    g.add_argument("--token-env", metavar="VAR", type=_env_name,
-                   help="environment variable holding the token (default AZURE_DEVOPS_PAT, then AZURE_DEVOPS_EXT_PAT, then SYSTEM_ACCESSTOKEN)")
+    g.add_argument("--no-login", action="store_true", help="do not open Microsoft sign-in; use public-project access only")
     g.add_argument("--no-clone", action="store_true", help="API checks only; do not clone (git-based items become 'not checked')")
     g.add_argument("--fetch-logs", action="store_true", help="read pipeline-run logs of suspicious runs in memory (Modules 2.8/2.9/4.1/5.1)")
     g.add_argument("--no-org-checks", action="store_true", help="skip organisation service hooks and the audit log")
@@ -147,17 +138,9 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-TOKEN_VARS = ("AZURE_DEVOPS_PAT", "AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN")
-
-
-def _token(args: argparse.Namespace) -> tuple[str | None, bool]:
-    """(token, bearer). SYSTEM_ACCESSTOKEN - the pipeline job token - is sent as a Bearer token, a PAT as Basic."""
-    names = [args.token_env] if args.token_env else list(TOKEN_VARS)
-    for n in names:
-        v = os.environ.get(n, "").strip()
-        if v:
-            return v, n.upper() == "SYSTEM_ACCESSTOKEN"
-    return None, False
+def _pipeline_token() -> str | None:
+    """Azure Pipelines exposes its scoped OAuth job token through this environment variable."""
+    return os.environ.get("SYSTEM_ACCESSTOKEN", "").strip() or None
 
 
 def _emit(report: dict, formats: list[str], out: Path, azure_pipelines: bool = False) -> list[Path]:
@@ -209,9 +192,23 @@ def cmd_scan(args: argparse.Namespace) -> int:
     if not (args.org or args.project or args.repo or args.local or args.logs):
         print("wfx-loot: nothing to scan - give --org, --project, --repo, --local or --logs", file=sys.stderr)
         return 2
-    token, bearer = _token(args)
+    token = _pipeline_token()
+    bearer = bool(token)
+    if (args.org or args.project or args.repo) and not token and not args.no_login and os.environ.get("TF_BUILD", "").lower() != "true":
+        client_id = os.environ.get("DDF_AZURE_CLIENT_ID", "").strip()
+        tenant = os.environ.get("DDF_AZURE_TENANT_ID", "organizations").strip() or "organizations"
+        if not client_id:
+            print("wfx-loot: set DDF_AZURE_CLIENT_ID for Microsoft Entra sign-in, or use --no-login for public projects",
+                  file=sys.stderr)
+            return 2
+        try:
+            token = interactive_access_token(client_id, tenant)
+            bearer = True
+        except (AzureOAuthError, ValueError) as exc:
+            print(f"wfx-loot: Microsoft sign-in failed: {exc}", file=sys.stderr)
+            return 2
     if (args.org or args.project or args.repo) and not token:
-        print("wfx-loot: no AZURE_DEVOPS_PAT - unauthenticated requests only read public projects", file=sys.stderr)
+        print("wfx-loot: no Azure DevOps sign-in - unauthenticated requests only read public projects", file=sys.stderr)
     progress = (lambda m: None) if args.quiet else (lambda m: print(f"wfx-loot: {outputs.neutralise(m)}", file=sys.stderr, flush=True))
     cfg = ScanConfig(
         since=since, until=until, out_dir=Path(args.out), orgs=args.org, projects=args.project, repos=args.repo, locals=args.local,

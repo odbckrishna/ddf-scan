@@ -2,7 +2,7 @@
 
 * ``AzureDevOpsClient``: Git, Policy and Audit APIs for one repository.
 * ``AzureCatalog``: lists the projects and repositories of an organization.
-* ``discover_organizations``: the organizations a PAT can see.
+* ``discover_organizations``: the organizations the signed-in user can see.
 
 Only GET requests are issued, and only to the organization/collection host of the
 repository being scanned (plus auditservice.dev.azure.com for the audit log and
@@ -55,14 +55,16 @@ def repo_url_for(org: str, project: str, repo: str) -> str:
 class _AzureHttp:
     """Shared read-only transport: auth, API-version fallback, sign-in detection, paging."""
 
-    def __init__(self, pat: str | None, timeout: int = 30, verify: bool = True):
+    def __init__(self, token: str | None, timeout: int = 30, verify: bool = True):
         self.api_version = "7.1"
+        headers = {"Accept": "application/json", "User-Agent": f"ddf-paw/{__version__}"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         self.http = httpx.Client(
             timeout=timeout,
             verify=verify,
             follow_redirects=False,
-            auth=("", pat) if pat else None,
-            headers={"Accept": "application/json", "User-Agent": f"ddf-paw/{__version__}"},
+            headers=headers,
         )
 
     def close(self) -> None:
@@ -93,7 +95,7 @@ class _AzureHttp:
         if resp.status_code in (401, 403) or resp.status_code == 203 or 300 <= resp.status_code < 400:
             raise AzureApiError(
                 "Azure DevOps API refused the request (authentication/authorization). "
-                f"Provide AZURE_DEVOPS_PAT with {self.scope_hint} scope.",
+                f"Sign in with Microsoft Entra ID; the account needs {self.scope_hint} access.",
                 resp.status_code,
             )
         if resp.status_code == 404:
@@ -138,10 +140,10 @@ class _AzureHttp:
 class AzureDevOpsClient(_AzureHttp):
     """Git, Policy and Audit APIs of one repository."""
 
-    def __init__(self, ref: RepoRef, pat: str | None, timeout: int = 30, verify: bool = True):
+    def __init__(self, ref: RepoRef, token: str | None, timeout: int = 30, verify: bool = True):
         if not ref.api_base:
             raise ValueError("Not an Azure DevOps repository reference")
-        super().__init__(pat, timeout, verify)
+        super().__init__(token, timeout, verify)
         self.ref = ref
         self.project_url = f"{ref.api_base}/{ref.api_project}"
         self.repo_url = f"{self.project_url}/_apis/git/repositories/{ref.api_repo}"
@@ -243,10 +245,10 @@ class AzureCatalog(_AzureHttp):
 
     scope_hint = "Project and Team (Read) and Code (Read)"
 
-    def __init__(self, org: str, pat: str | None, timeout: int = 30, verify: bool = True):
+    def __init__(self, org: str, token: str | None, timeout: int = 30, verify: bool = True):
         if not valid_org(org):
             raise ValueError("Invalid Azure DevOps organization name.")
-        super().__init__(pat, timeout, verify)
+        super().__init__(token, timeout, verify)
         self.org = org
         self.base = f"https://dev.azure.com/{quote(org, safe='')}"
 
@@ -258,7 +260,7 @@ class AzureCatalog(_AzureHttp):
         return sorted(rows, key=lambda r: r["name"].lower())
 
     def repositories(self, project: str | None = None) -> list[dict]:
-        """Repositories of one project, or of every project the PAT can read when ``project`` is None."""
+        """Repositories of one project, or of every project the user can read when ``project`` is None."""
         if project is None:
             url = f"{self.base}/_apis/git/repositories"
         else:
@@ -275,16 +277,15 @@ class _ProfileClient(_AzureHttp):
     scope_hint = "User Profile (Read)"
 
 
-def discover_organizations(pat: str | None, timeout: int = 30, verify: bool = True) -> list[str]:
-    """Organizations the PAT's owner belongs to (needs a PAT for *All accessible organizations*
-    with User Profile (Read) scope; organization-scoped PATs are refused by this API)."""
-    if not pat:
-        raise AzureApiError("No Azure DevOps PAT configured on the server.", 401)
-    with _ProfileClient(pat, timeout, verify) as client:
+def discover_organizations(token: str | None, timeout: int = 30, verify: bool = True) -> list[str]:
+    """Organizations the signed-in user belongs to."""
+    if not token:
+        raise AzureApiError("No Microsoft Entra sign-in is active.", 401)
+    with _ProfileClient(token, timeout, verify) as client:
         profile, _ = client._get("https://app.vssps.visualstudio.com/_apis/profile/profiles/me")
         member = profile.get("id") if isinstance(profile, dict) else None
         if not member:
-            raise AzureApiError("Could not read the PAT owner's profile.")
+            raise AzureApiError("Could not identify the signed-in user.")
         data, _ = client._get("https://app.vssps.visualstudio.com/_apis/accounts", {"memberId": member})
     items = data.get("value", []) if isinstance(data, dict) else []
     names = {item.get("accountName") for item in items if isinstance(item, dict)}

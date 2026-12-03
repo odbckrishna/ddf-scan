@@ -6,8 +6,8 @@ Structural guarantees (enforced on every request by an httpx event hook, not by 
     auditservice.dev.azure.com (audit log) can be contacted - Telegram and IOC hosts are unreachable;
   * the token is never logged or echoed in errors.
 
-Authentication: a PAT is sent as HTTP Basic (empty user), the pipeline job token
-(System.AccessToken) as a Bearer token. Without a token only public projects are readable.
+Authentication uses a Microsoft Entra access token or the Azure Pipelines OAuth job token
+(System.AccessToken), both sent as Bearer tokens. Without a token only public projects are readable.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ def enc(value: str) -> str:
 
 
 class AzureDevOpsClient:
-    def __init__(self, token: str | None = None, bearer: bool = False, timeout: float = 30.0,
+    def __init__(self, token: str | None = None, bearer: bool = True, timeout: float = 30.0,
                  transport: httpx.BaseTransport | None = None, max_wait: float = 900.0,
                  sleep: Callable[[float], None] = time.sleep, retries: int = 4):
         self.token = token
@@ -257,5 +257,5 @@ def _message(resp: httpx.Response) -> str:
     except ValueError:
         pass
     if resp.status_code in (203, 302, 401):
-        return "authentication required (set AZURE_DEVOPS_PAT)"
+        return "authentication required (sign in with Microsoft Entra ID)"
     return resp.reason_phrase or "error"

@@ -115,9 +115,9 @@ class Collector:
         s, ref = self.settings, self.ref
         secrets: list[str] = []
         header = None
-        if ref.provider == "azure" and s.azure_pat:
-            header = basic_auth_header("", s.azure_pat)
-            secrets += [s.azure_pat, header]
+        if ref.provider == "azure" and s.azure_token:
+            header = f"Bearer {s.azure_token}"
+            secrets += [s.azure_token, header]
         elif ref.provider == "generic" and s.git_token:
             header = basic_auth_header(s.git_username, s.git_token)
             secrets += [s.git_token, header]
@@ -171,7 +171,7 @@ class Collector:
     def _azure_collect(self) -> None:
         snap, s = self.snap, self.settings
         if self.azure is None and self.ref.provider == "azure":
-            self.azure = AzureDevOpsClient(self.ref, s.azure_pat, timeout=s.http_timeout, verify=s.verify_tls)
+            self.azure = AzureDevOpsClient(self.ref, s.azure_token, timeout=s.http_timeout, verify=s.verify_tls)
         if self.azure is None:
             self._set_default_reachable()
             return

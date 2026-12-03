@@ -45,8 +45,11 @@ class Settings:
     port: int = 8080
     data_dir: Path = field(default_factory=lambda: Path(".ddf_data"))
 
-    # Credentials. Never logged, never written to disk, never sent anywhere except the repository host.
-    azure_pat: str | None = None
+    # Access tokens are request-scoped and held only in server memory.
+    azure_client_id: str | None = None
+    azure_tenant_id: str = "organizations"
+    azure_redirect_uri: str | None = None
+    azure_token: str | None = None
     git_token: str | None = None
     git_username: str = "x-access-token"
 
@@ -73,7 +76,7 @@ class Settings:
     # Web app.
     basic_auth: str | None = None
     # Azure DevOps organizations offered in the home-screen browser. When set, only these
-    # organizations can be browsed and batch-scanned; when empty, they are discovered from the PAT.
+    # organizations can be browsed and batch-scanned; when empty, they are discovered from SSO.
     azure_orgs: list[str] = field(default_factory=list)
     # Demo mode: adds the fictitious "acme-demo" organization (synthetic repositories, no network).
     demo: bool = False
@@ -88,7 +91,9 @@ class Settings:
             host=_env("DDF_HOST", "0.0.0.0") or "0.0.0.0",
             port=_env_int("DDF_PORT", 8080),
             data_dir=Path(_env("DDF_DATA_DIR", ".ddf_data") or ".ddf_data"),
-            azure_pat=_env("AZURE_DEVOPS_PAT") or _env("DDF_AZURE_PAT"),
+            azure_client_id=_env("DDF_AZURE_CLIENT_ID"),
+            azure_tenant_id=_env("DDF_AZURE_TENANT_ID", "organizations") or "organizations",
+            azure_redirect_uri=_env("DDF_AZURE_REDIRECT_URI"),
             git_token=_env("DDF_GIT_TOKEN"),
             git_username=_env("DDF_GIT_USERNAME", "x-access-token") or "x-access-token",
             allowed_hosts=[h.lower() for h in _env_list("DDF_ALLOWED_HOSTS", DEFAULT_ALLOWED_HOSTS)],

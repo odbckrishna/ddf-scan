@@ -1,7 +1,7 @@
 [project]
 name = "ddf-paw"
 version = "0.1.0"
-description = "DDF-Paw - sniffing out anomalies in your repositories. Azure Repos security scanner: branch, pull-request and push forensics, secret and threat detection, reviewer checklist. Fully offline analysis - no LLM or third-party calls."
+description = "DDF-Paw - sniffing out anomalies in your repositories. Azure Repos security scanner: branch, pull-request and push forensics, secret and threat detection, reviewer checklist. Local analysis with optional Azure DevOps connectivity; no LLM calls."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Proprietary" }

@@ -22,8 +22,8 @@ from wfx_loot.names import AdoName, github_name, parse_ado
 from wfx_loot.rules import classify, public_ipv4
 
 ZERO = "0" * 40
-_WHY = {401: "not authorised - set AZURE_DEVOPS_PAT", 403: "the PAT lacks the scope or permission",
-        404: "not found or not visible to this PAT", 409: "not available", 410: "not available"}
+_WHY = {401: "not authorised - sign in with Microsoft Entra ID", 403: "the signed-in identity lacks permission",
+        404: "not found or not visible to this identity", 409: "not available", 410: "not available"}
 _BUILD_AUDIT = re.compile(r"(^|/)build-audit-[a-z0-9]{6}\.ya?ml$", re.I)
 _PR_REF = re.compile(r"^refs/pull/(\d+)/")
 SUMMARY_TYPE = "DistributedTask.Core.Summary"

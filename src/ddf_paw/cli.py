@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 import uuid
 from pathlib import Path
 
 from ddf_paw import __version__
+from ddf_paw.azure_auth import AzureOAuthError, interactive_access_token
 from ddf_paw.config import Settings
 from ddf_paw.models import SEVERITY_ORDER, Severity, sev_rank
 
@@ -18,7 +20,7 @@ _STATUS = {"pass": "PASS", "warn": "WARN", "fail": "FAIL", "na": "N/A "}
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="ddf-paw", description="DDF-Paw - Azure Repos security scanner (offline analysis, no LLM calls).")
+    parser = argparse.ArgumentParser(prog="ddf-paw", description="DDF-Paw - Azure Repos security scanner (local analysis, no LLM calls).")
     parser.add_argument("--version", action="version", version=f"ddf-paw {__version__}")
     sub = parser.add_subparsers(dest="cmd")
 
@@ -31,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.add_argument("--json", dest="json_out", help="Write the full report to this file.")
     p_scan.add_argument("--fail-on", choices=[s.value for s in SEVERITY_ORDER], default=None,
                         help="Exit with code 2 if any finding is at or above this severity (CI gate).")
+    p_scan.add_argument("--no-login", action="store_true", help="do not open Microsoft sign-in; use public-project access only")
 
     p_demo = sub.add_parser(
         "demo",
@@ -49,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd in (None, "serve"):
         return _serve(settings, getattr(args, "host", None), getattr(args, "port", None))
     if args.cmd == "scan":
-        return _scan(settings, args.url, args.json_out, args.fail_on)
+        return _scan(settings, args.url, args.json_out, args.fail_on, args.no_login)
     if args.cmd == "demo":
         code = _demo(settings)
         if code == 0 and args.serve:
@@ -70,8 +73,9 @@ def _serve(settings: Settings, host: str | None, port: int | None) -> int:
     app = create_app(settings)
     host = host or settings.host
     port = port or settings.port
+    settings.port = port
     shown = "localhost" if host in ("0.0.0.0", "::") else host
-    print(f"\n  DDF-Paw {__version__}  ->  http://{shown}:{port}\n  Azure DevOps PAT configured: {'yes' if settings.azure_pat else 'no'}\n")
+    print(f"\n  DDF-Paw {__version__}  ->  http://{shown}:{port}\n  Microsoft Entra SSO configured: {'yes' if settings.azure_client_id else 'no'}\n")
     uvicorn.run(app, host=host, port=port, log_level="info", server_header=False, proxy_headers=True)
     return 0
 
@@ -94,17 +98,31 @@ def _print_report(report: dict) -> None:
     print()
 
 
-def _scan(settings: Settings, url: str, json_out: str | None, fail_on: str | None) -> int:
+def _scan(settings: Settings, url: str, json_out: str | None, fail_on: str | None, no_login: bool = False) -> int:
     from ddf_paw.engine import run_scan
-    from ddf_paw.repo_url import RepoUrlError
+    from ddf_paw.repo_url import RepoUrlError, parse_repo_url
 
     def progress(stage: str, pct: float, msg: str) -> None:
         print(f"\r  [{pct * 100:5.1f}%] {msg[:90]:<90}", end="", file=sys.stderr, flush=True)
 
     try:
+        ref = parse_repo_url(url, settings)
+        if ref.provider == "azure":
+            token = os.environ.get("SYSTEM_ACCESSTOKEN", "").strip()
+            if token:
+                settings.azure_token = token
+            elif not no_login and os.environ.get("TF_BUILD", "").lower() != "true":
+                if not settings.azure_client_id:
+                    print("error: set DDF_AZURE_CLIENT_ID for Microsoft Entra sign-in, or use --no-login for public projects",
+                          file=sys.stderr)
+                    return 1
+                settings.azure_token = interactive_access_token(settings.azure_client_id, settings.azure_tenant_id)
         report = run_scan(url, settings, progress=progress)
     except RepoUrlError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except (AzureOAuthError, ValueError) as exc:
+        print(f"Microsoft sign-in failed: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
         print(f"\nscan failed: {exc}", file=sys.stderr)

@@ -1,9 +1,10 @@
-"""Web application: JSON API + static single-page UI (no CDN, no external calls)."""
+"""Web application: JSON API + static single-page UI (no CDN; optional Entra sign-in)."""
 
 from __future__ import annotations
 
 import base64
 import csv
+import hashlib
 import io
 import json
 import logging
@@ -13,6 +14,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, Callable
@@ -24,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from ddf_paw import __version__
 from ddf_paw.azure import AzureApiError, AzureCatalog, discover_organizations, repo_url_for, valid_name, valid_org
+from ddf_paw.azure_auth import ADO_SCOPE
 from ddf_paw.config import Settings
 from ddf_paw.consolidate import batch_summary, consolidate
 from ddf_paw.demo import DEMO_ORG, DemoCatalog, demo_lookup
@@ -39,7 +42,8 @@ WEB_DIR = Path(__file__).parent / "web"
 
 CSP = (
     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
-    "connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+    "connect-src 'self' https://login.microsoftonline.com; font-src 'self'; frame-ancestors 'none'; "
+    "base-uri 'none'; form-action 'self'; object-src 'none'"
 )
 
 
@@ -95,12 +99,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
         return response
 
-    def execute(scan_id: str, url: str) -> None:
+    def execute(scan_id: str, url: str, token: str | None = None) -> None:
         def sink(stage: str, progress: float, message: str) -> None:
             store.progress(scan_id, stage, progress, message)
 
         try:
-            report = run_scan(url, settings, progress=sink, scan_id=scan_id)
+            report = run_scan(url, replace(settings, azure_token=token), progress=sink, scan_id=scan_id)
             store.finish(scan_id, report)
         except Exception as exc:  # surface every failure to the UI
             log.exception("scan %s failed", scan_id)
@@ -154,6 +158,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def is_demo_org(org: str) -> bool:
         return settings.demo and org.lower() == DEMO_ORG
 
+    def redirect_uri() -> str:
+        return settings.azure_redirect_uri or f"http://localhost:{settings.port}/"
+
+    def signed_in_token(request: Request) -> tuple[str | None, str]:
+        token = request.headers.get("x-azure-devops-token", "").strip()
+        if not token:
+            return None, "anonymous"
+        if len(token) > 16_384:
+            raise HTTPException(status_code=400, detail="Invalid Azure DevOps access token.")
+        return token, hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def oauth_enabled() -> bool:
+        return bool(settings.azure_client_id)
+
     def check_org(org: str) -> str:
         if not valid_org(org):
             raise HTTPException(status_code=400, detail="Invalid organization name.")
@@ -165,15 +183,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=403, detail="This organization is not in DDF_AZURE_ORGS.")
         return org
 
-    def catalog_call(org: str, fn: Callable[[Any], Any]) -> Any:
-        client = DemoCatalog() if is_demo_org(org) else AzureCatalog(org, settings.azure_pat, settings.http_timeout, settings.verify_tls)
+    def catalog_call(org: str, token: str | None, fn: Callable[[Any], Any]) -> Any:
+        client = DemoCatalog() if is_demo_org(org) else AzureCatalog(org, token, settings.http_timeout, settings.verify_tls)
         try:
             return fn(client)
         except AzureApiError as exc:
             if exc.status == 404:
                 raise HTTPException(status_code=404, detail=f"Organization or project not found in '{org}'.") from exc
             if exc.status in (401, 403, 203) or (exc.status and 300 <= exc.status < 400):
-                hint = "" if settings.azure_pat else " No PAT is configured, so only public projects can be listed."
+                hint = "" if token else " Sign in with Microsoft Entra ID to access private projects."
                 raise HTTPException(status_code=403, detail=str(exc) + hint) from exc
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         finally:
@@ -188,19 +206,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health():
         return {"status": "ok", "version": __version__}
 
+    @app.get("/api/auth/config")
+    def auth_config():
+        return {
+            "configured": oauth_enabled(),
+            "client_id": settings.azure_client_id,
+            "tenant_id": settings.azure_tenant_id,
+            "redirect_uri": redirect_uri(),
+            "scope": ADO_SCOPE,
+        }
+
     @app.get("/api/meta")
-    def meta():
+    def meta(request: Request):
         enabled = set(settings.enabled_threat_packs)
         return {
             "version": __version__,
-            "azure_pat_configured": bool(settings.azure_pat),
+            "azure_sso_configured": oauth_enabled(),
+            "azure_authenticated": bool(signed_in_token(request)[0]),
             "git_token_configured": bool(settings.git_token),
             "allowed_hosts": settings.allowed_hosts,
             "checks": len([c for c in CHECKS.values() if not c.threat or c.threat in enabled]),
             "threat_packs": [
                 {"id": p.id, "name": p.name, "tagline": p.tagline} for p in THREAT_PACKS.values() if p.id in enabled
             ],
-            "offline": True,
+            "analysis_local": True,
             "azure_browse": {
                 "enabled": browse_enabled() or settings.demo,
                 "orgs_restricted": bool(settings.azure_orgs),
@@ -209,7 +238,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/api/azure/orgs")
-    def azure_orgs(refresh: bool = False):
+    def azure_orgs(request: Request, refresh: bool = False):
+        token, auth_key = signed_in_token(request)
         orgs: list[dict[str, str]] = []
         error = None
         if settings.demo:
@@ -218,49 +248,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             orgs += [{"name": o, "source": "config"} for o in settings.azure_orgs if valid_org(o)]
         elif not browse_enabled():
             error = "dev.azure.com is not in DDF_ALLOWED_HOSTS."
-        elif not settings.azure_pat:
-            error = "No Azure DevOps PAT is configured on the server. Enter an organization name to browse its public projects."
+        elif not token:
+            error = "Sign in with Microsoft to discover organizations, or enter an organization name to browse public projects."
         else:
             try:
-                names = cached(("orgs",), lambda: discover_organizations(settings.azure_pat, settings.http_timeout, settings.verify_tls), refresh)
-                orgs += [{"name": n, "source": "pat"} for n in names]
+                names = cached(("orgs", auth_key), lambda: discover_organizations(token, settings.http_timeout, settings.verify_tls), refresh)
+                orgs += [{"name": n, "source": "sso"} for n in names]
             except AzureApiError as exc:
-                error = (
-                    f"Organizations could not be discovered ({exc}). Discovery needs a PAT for 'All accessible "
-                    "organizations' with User Profile (Read). Enter the organization name instead, or set DDF_AZURE_ORGS."
-                )
+                error = f"Organizations could not be discovered ({exc}). Enter the organization name instead, or set DDF_AZURE_ORGS."
         return {
             "orgs": orgs,
             "restricted": bool(settings.azure_orgs),
-            "pat_configured": bool(settings.azure_pat),
+            "sso_configured": oauth_enabled(),
+            "authenticated": bool(token),
             "discovery_error": error,
             "demo": settings.demo,
         }
 
     @app.get("/api/azure/projects")
-    def azure_projects(org: str, refresh: bool = False):
+    def azure_projects(request: Request, org: str, refresh: bool = False):
         org = check_org(org)
-        projects = cached(("projects", org.lower()), lambda: catalog_call(org, lambda c: c.projects()), refresh)
+        token, auth_key = signed_in_token(request)
+        projects = cached(("projects", org.lower(), auth_key), lambda: catalog_call(org, token, lambda c: c.projects()), refresh)
         return {"org": org, "projects": projects}
 
     @app.get("/api/azure/repos")
-    def azure_repos(org: str, project: list[str] = Query(default=[]), refresh: bool = False):
+    def azure_repos(request: Request, org: str, project: list[str] = Query(default=[]), refresh: bool = False):
         org = check_org(org)
+        token, auth_key = signed_in_token(request)
         names = list(dict.fromkeys(p for p in project if p))
         if len(names) > 200 or any(not valid_name(p) for p in names):
             raise HTTPException(status_code=400, detail="Invalid project selection.")
         errors: dict[str, str] = {}
         if not names or len(names) > 8:
             # One organization-wide call is cheaper than many per-project calls.
-            rows = cached(("repos", org.lower(), None), lambda: catalog_call(org, lambda c: c.repositories(None)), refresh)
+            rows = cached(("repos", org.lower(), None, auth_key), lambda: catalog_call(org, token, lambda c: c.repositories(None)), refresh)
             wanted = {n.lower() for n in names}
             rows = [r for r in rows if not wanted or r["project"].lower() in wanted]
         else:
             rows = []
             for name in names:
                 try:
-                    rows += cached(("repos", org.lower(), name.lower()),
-                                   lambda name=name: catalog_call(org, lambda c: c.repositories(name)), refresh)
+                    rows += cached(("repos", org.lower(), name.lower(), auth_key),
+                                   lambda name=name: catalog_call(org, token, lambda c: c.repositories(name)), refresh)
                 except HTTPException as exc:
                     errors[name] = str(exc.detail)
             if errors and not rows:
@@ -271,7 +301,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ------------------------------------------------------------------ batches (multi-repository scans)
 
     @app.post("/api/batches", status_code=202)
-    def create_batch(body: BatchRequest):
+    def create_batch(body: BatchRequest, request: Request):
+        token, _ = signed_in_token(request)
         org = check_org(body.org)
         demo = is_demo_org(org)
         seen: set[tuple[str, str]] = set()
@@ -312,7 +343,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if t["demo"]:
                 pool.submit(execute_demo, sid, *t["demo"])
             else:
-                pool.submit(execute, sid, t["url"])
+                pool.submit(execute, sid, t["url"], token)
         return {"id": batch_id, "scan_ids": scan_ids, "name": name}
 
     @app.get("/api/batches")
@@ -393,7 +424,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"scans": store.list(min(max(limit, 1), 200), standalone=standalone)}
 
     @app.post("/api/scans", status_code=202)
-    def create_scan(body: ScanRequest):
+    def create_scan(body: ScanRequest, request: Request):
+        token, _ = signed_in_token(request)
         if settings.demo:
             try:
                 demo_ref = parse_repo_url(body.url, settings, check_host=False)
@@ -419,7 +451,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return {"id": s["id"], "reused": True}
         scan_id = uuid.uuid4().hex[:12]
         store.create(scan_id, ref.url, ref.display_name, ref.provider)
-        pool.submit(execute, scan_id, body.url)
+        pool.submit(execute, scan_id, body.url, token)
         return {"id": scan_id, "reused": False, "warning": "Credentials in the URL were ignored." if ref.credentials_stripped else None}
 
     @app.get("/api/scans/{scan_id}")
