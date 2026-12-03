@@ -137,6 +137,13 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("report", help="wfx-loot-report.json")
     r.add_argument("--format", type=_formats, default=["console"], metavar="LIST")
     r.add_argument("--out", metavar="DIR", help="directory for sarif/html (default: next to the report)")
+
+    d = sub.add_parser("demo", allow_abbrev=False,
+                       help="build synthetic sample data (a fictitious 'acme' organisation and log exports) and scan it offline")
+    d.add_argument("--out", default="wfx-loot-demo", metavar="DIR",
+                   help="output directory (default ./wfx-loot-demo): reports, plus the sample data in DIR/sample-data")
+    d.add_argument("--format", type=_formats, default=["console", "json", "sarif", "html"], metavar="LIST")
+    d.add_argument("-q", "--quiet", action="store_true", help="no progress lines")
     return p
 
 
@@ -228,6 +235,24 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return _exit_code(report, args.fail_on)
 
 
+def cmd_demo(args: argparse.Namespace) -> int:
+    """Synthetic sample data scanned with the simulated Azure DevOps API: no network, no token, nothing cloned."""
+    from wfx_loot.demo import run_demo
+
+    out = Path(args.out)
+    progress = (lambda m: None) if args.quiet else (lambda m: print(f"wfx-loot: {outputs.neutralise(m)}", file=sys.stderr, flush=True))
+    progress(f"building the fictitious 'acme' organisation in {out / 'sample-data'} (synthetic data, no network)")
+    try:
+        report = run_demo(out, progress)
+    except FileExistsError as exc:
+        print(f"wfx-loot: {exc}", file=sys.stderr)
+        return 2
+    for path in _emit(report, args.format, out):
+        progress(f"wrote {path}")
+    progress("demo only: every repository, identity, token and log line in this report is fictitious")
+    return 0
+
+
 def cmd_checklist(args: argparse.Namespace) -> int:
     if args.markdown:
         print("| Item | Module | Check | Scope | Needs |\n|---|---|---|---|---|")
@@ -294,7 +319,7 @@ def main(argv: list[str] | None = None) -> int:
         except (AttributeError, ValueError):
             pass
     args = build_parser().parse_args(argv)
-    return {"scan": cmd_scan, "checklist": cmd_checklist, "iocs": cmd_iocs, "render": cmd_render}[args.cmd](args)
+    return {"scan": cmd_scan, "demo": cmd_demo, "checklist": cmd_checklist, "iocs": cmd_iocs, "render": cmd_render}[args.cmd](args)
 
 
 if __name__ == "__main__":

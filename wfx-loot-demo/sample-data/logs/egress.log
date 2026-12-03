@@ -1,0 +1,2 @@
+2026-11-15T03:00:10Z agent-7 ALLOW tcp 194.150.166.244:8080 POST /exfil bytes=81234
+2026-11-15T03:00:11Z agent-7 ALLOW tcp api.telegram.org:443 GET /bot8123456789:AAFakeBotTokenForUnitTests_0123456x/sendDocument

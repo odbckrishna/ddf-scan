@@ -63,6 +63,8 @@ def console(report: dict, stream: IO | None = None, top: int = 15) -> None:
     c = s["counts"]
     w = out.write
     w(f"\nwfx-loot {report['tool']['version']} - {report['campaign']['title']} (read-only)\n")
+    if _is_demo(report):
+        w(f"*** {DEMO_NOTE} ***\n")
     w(f"Window {report['scan']['since']} -> {report['scan']['until']}   IOC set {report['campaign']['ioc_version']}\n\n")
     w(f"VERDICT {s['verdict']}   critical {c['critical']}  high {c['high']}  medium {c['medium']}  info {c['info']}\n")
     w(f"Repositories: {s['repos_scanned']} scanned, {s['repos_flagged']} flagged"
@@ -158,6 +160,7 @@ def write_sarif(report: dict, path: Path) -> None:
 # ---------------------------------------------------------------------------- HTML
 
 _CSS = """
+.demo{background:#fff4ce;border:2px solid #c19c00;color:#3b2f00;font-weight:700;padding:.6em 1em;margin:.6em 0;border-radius:6px}
 :root{--bg:#f6f8fb;--card:#fff;--text:#18202e;--muted:#5c6575;--line:#e3e8ef;--crit:#b42318;--high:#c4320a;--med:#b54708;--info:#475467;--pass:#067647;--fail:#b42318;--na:#667085;--accent:#1f3a6b}
 @media (prefers-color-scheme:dark){:root{--bg:#0d1117;--card:#141a24;--text:#e6ebf2;--muted:#9aa4b5;--line:#253043;--crit:#ff6b5e;--high:#ff8a4c;--med:#f5b14c;--info:#a3adbd;--pass:#3fd18a;--fail:#ff6b5e;--na:#8a94a6;--accent:#7fb0ff}}
 *{box-sizing:border-box}body{margin:0;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
@@ -238,6 +241,13 @@ def _checklist_table(rows: list[dict]) -> str:
     return f"<table><thead><tr><th>Item</th><th>Check</th><th>Status</th><th>Worst</th><th>Notes</th></tr></thead><tbody>{body}</tbody></table>"
 
 
+DEMO_NOTE = "SAMPLE DATA - synthetic demo; every repository, identity, token and log line is fictitious"
+
+
+def _is_demo(report: dict) -> bool:
+    return bool((report.get("scan") or {}).get("demo"))
+
+
 def render_html(report: dict) -> str:
     s, camp, scan = report["summary"], report["campaign"], report["scan"]
     c = s["counts"]
@@ -245,8 +255,9 @@ def render_html(report: dict) -> str:
         "<!DOCTYPE html><html lang=en><head><meta charset=utf-8>",
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\">",
         "<meta name=viewport content=\"width=device-width,initial-scale=1\"><meta name=referrer content=no-referrer>",
-        f"<title>wfx-loot report - {_e(s['verdict'])}</title><style>{_CSS}</style></head><body><main>",
+        f"<title>wfx-loot report - {'SAMPLE DATA - ' if _is_demo(report) else ''}{_e(s['verdict'])}</title><style>{_CSS}</style></head><body><main>",
         f"<h1>wfx-loot - {_e(camp['title'])}</h1>",
+        f"<div class=demo>{_e(DEMO_NOTE)}</div>" if _is_demo(report) else "",
         f"<div class=muted>Window {_e(scan['since'])} → {_e(scan['until'])} · generated {_e(scan['finished'])} · IOC set {_e(camp['ioc_version'])} ({_e(camp['ioc_digest'])}) · read-only scan: GET requests only, Telegram/IOC hosts never contacted, secrets masked</div>",
         '<div class="tiles">',
         f'<div class="tile"><div class="v {_e(s["verdict"].lower())}">{_e(s["verdict"])}</div><div class=l>Overall verdict</div></div>',
@@ -405,7 +416,7 @@ def _md(v: str) -> str:
 def markdown_summary(report: dict) -> str:
     s = report["summary"]
     c = s["counts"]
-    lines = [f"## wfx-loot: {s['verdict']}", "",
+    lines = [f"## wfx-loot: {s['verdict']}", "", *([f"**{DEMO_NOTE}**", ""] if _is_demo(report) else []),
              f"critical **{c['critical']}** · high **{c['high']}** · medium **{c['medium']}** · info {c['info']} — "
              f"{s['repos_flagged']}/{s['repos_scanned']} repositories flagged" + (f" · re-compromised: {_md(', '.join(s['re_compromised']))}" if s["re_compromised"] else ""), ""]
     for r in report["repos"]:

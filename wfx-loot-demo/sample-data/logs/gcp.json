@@ -1,0 +1,1 @@
+[{"timestamp": "2026-11-15T03:00:20Z", "protoPayload": {"methodName": "GenerateAccessToken", "resourceName": "projects/-/serviceAccounts/deploy@p.iam.gserviceaccount.com", "authenticationInfo": {"principalSubject": "principal://iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/ado/subject/sc://acme/web/aws-prod"}, "requestMetadata": {"callerIp": "20.1.2.3"}}}]

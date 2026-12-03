@@ -1,0 +1,9 @@
+version: sample-extra
+affected:
+  payload_commits:
+    - {sha: "be9da34ed9bb99f20b124ae874cd7a5fd7a3823d", repo: "acme/web/infected", version: v1}
+files:
+  sha256:
+    - {sha256: "30b98136df7dccdd9b447cf1b00a949fbc8ee1888e2769fd5f01ac801429e6a5", note: "sample payload"}
+packages:
+  - {ecosystem: npm, name: "evil-pkg", versions: ["1.0.0"], severity: high}

@@ -446,6 +446,33 @@ def test_cli_token_from_environment_only(monkeypatch):
     assert build_parser().parse_args(["scan", "--token-env", "MY_PAT"]).token_env == "MY_PAT"
 
 
+def test_demo_command(tmp_path, monkeypatch, capsys):
+    for var in TOKEN_VARS:
+        monkeypatch.delenv(var, raising=False)
+    out = tmp_path / "demo"
+    assert cli_main(["demo", "--out", str(out), "-q", "--format", "json,html,console"]) == 0
+    printed = capsys.readouterr().out
+    assert "SAMPLE DATA" in printed and "VERDICT CRITICAL" in printed
+    rep = json.loads((out / "wfx-loot-report.json").read_text(encoding="utf-8"))
+    assert rep["scan"]["demo"] is True and rep["errors"] == []
+    assert sorted(r["repo"] for r in rep["repos"]) == ["acme/docs/clean", "acme/web/infected", "local/demo", "local/hopcli"]
+    clean = _status(rep, "acme/docs/clean")
+    assert {i: row["status"] for i, row in clean.items() if row["status"] != "pass"} == {}
+    assert "SAMPLE DATA" in (out / "wfx-loot-report.html").read_text(encoding="utf-8")
+    data = out / "sample-data"
+    assert (data / "repos" / "infected" / ".git").is_dir() and (data / "logs" / "ado-audit.json").is_file()
+    # The planted scripts carry the indicators but are inert: they exit on their first command.
+    for script in (fx.PAYLOAD, fx.UPLOAD_SH):
+        assert script.splitlines()[1] == fx.INERT.strip()
+    # Rerunning replaces its own sample data; a folder it did not create is never deleted.
+    assert cli_main(["demo", "--out", str(out), "-q", "--format", "json"]) == 0
+    other = tmp_path / "other"
+    (other / "sample-data").mkdir(parents=True)
+    (other / "sample-data" / "keep.txt").write_text("mine", encoding="utf-8")
+    assert cli_main(["demo", "--out", str(other), "-q"]) == 2
+    assert (other / "sample-data" / "keep.txt").read_text(encoding="utf-8") == "mine"
+
+
 def test_cli_checklist_and_iocs(capsys):
     assert cli_main(["checklist"]) == 0
     text = capsys.readouterr().out

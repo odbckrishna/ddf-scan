@@ -1,0 +1,1 @@
+{"type": "response", "time": "2026-11-15T03:00:30Z", "request": {"path": "auth/jwt/login", "remote_address": "153.75.82.159"}, "auth": {"metadata": {"role": "ci"}}}

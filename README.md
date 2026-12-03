@@ -160,7 +160,17 @@ uv run wfx-loot scan --org my-org --fetch-logs --logs cloudtrail:./exports/ct --
 uv run wfx-loot checklist                                    # all 59 checklist items and 7 hardening controls
 uv run wfx-loot iocs                                         # IOC set version and counts
 uv run wfx-loot render wfx-loot-report/wfx-loot-report.json --format html
+uv run wfx-loot demo                                         # sample data: a fictitious organisation, scanned offline
 ```
+
+**Demo.** `uv run wfx-loot demo` needs no token and no network. It writes sample data to `./wfx-loot-demo/sample-data` and scans it against a simulated Azure DevOps API, then writes the reports to `./wfx-loot-demo/`. Every report is marked **SAMPLE DATA**. The sample data contains:
+
+* `acme/web/infected`, which fails every repository item.
+* `acme/docs/clean`, which is hardened and passes every item.
+* Two local mirrors of affected GitHub repositories.
+* Cloud, Entra, Kubernetes, Vault and Azure DevOps audit log exports.
+
+The planted scripts contain the campaign's indicators, but they exit on their first line, so the sample repositories are safe to keep. Rerunning the demo replaces only the folder it created.
 
 **Token.** The token is read from the environment only: `AZURE_DEVOPS_PAT`, then `AZURE_DEVOPS_EXT_PAT`, then `SYSTEM_ACCESSTOKEN` (the pipeline job token, sent as a Bearer token), or the variable named by `--token-env NAME`. Give the PAT read-only scopes:
 
