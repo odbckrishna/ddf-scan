@@ -50,6 +50,16 @@ def _status(rep: dict, repo: str) -> dict[str, dict]:
     return {row["id"]: row for row in r["checklist"]}
 
 
+def capsys_text(fn) -> str:
+    """stderr+stdout of fn(), which is expected to exit (argparse errors)."""
+    import contextlib
+
+    buf = io.StringIO()
+    with contextlib.redirect_stderr(buf), contextlib.redirect_stdout(buf), pytest.raises(SystemExit):
+        fn()
+    return buf.getvalue()
+
+
 def _findings(rep: dict, check: str, repo: str | None = None) -> list[dict]:
     fs = [f for r in rep["repos"] for f in r["findings"]] + rep["environment"]["findings"]
     return [f for f in fs if f["check"] == check and (repo is None or f.get("repo") == repo)]
@@ -143,7 +153,8 @@ def test_exposure_mapping(infected):
     assert {"cloud-aws", "cloud-azure", "npm", "cloud-gcp"} <= set(exp["classes"])
     assert exp["persist_credentials"] == [".azure-pipelines/deploy.yml"]
     assert exp["job_token"]["enforceJobAuthScope"] is False
-    assert [t["role"] for t in exp["cloud_trusts"]] == ["deploy"]
+    # the vstoken trust names this project; the unrestricted GitHub trust applies because the repo is imported from GitHub
+    assert sorted(t["role"] for t in exp["cloud_trusts"]) == ["deploy", "legacy-gh"]
     m83 = _findings(rep, "M8.3", fx.INFECTED)
     assert m83 and m83[0]["severity"] == "high" and "prod-arm" in m83[0]["detail"]
     titles = {f["title"] for f in _findings(rep, "M8.2", fx.INFECTED)}
@@ -427,8 +438,12 @@ def test_cli_token_from_environment_only(monkeypatch):
     assert _token(args) == ("job", True)  # the pipeline job token is a Bearer token
     monkeypatch.setenv("AZURE_DEVOPS_PAT", "pat")
     assert _token(args) == ("pat", False)  # a PAT wins and is sent as Basic
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit):  # no abbreviations: --token is not --token-env
         build_parser().parse_args(["scan", "--org", "acme", "--token", "x"])
+    with pytest.raises(SystemExit):  # a token pasted where the variable name goes is refused, not echoed
+        build_parser().parse_args(["scan", "--org", "acme", "--token-env", TOKEN + "=="])
+    assert TOKEN not in capsys_text(lambda: build_parser().parse_args(["scan", "--token-env", TOKEN + "=="]))
+    assert build_parser().parse_args(["scan", "--token-env", "MY_PAT"]).token_env == "MY_PAT"
 
 
 def test_cli_checklist_and_iocs(capsys):

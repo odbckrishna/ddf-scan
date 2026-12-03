@@ -455,7 +455,7 @@ def _playbook(results: list[TargetResult], env: Collector) -> list[dict]:
         ]),
         step(3, "Remove cloud persistence", step3, [
             "Delete IAM access keys/users and revert trust policies created in the window; remove wfx-ci-* federated credentials and unexpected sc:// subjects; revoke Azure CLI refresh tokens (revoke sessions).",
-            "Review GCP service-account keys/token grants, Vault roles and Kubernetes service-account tokens used from runner or C2 addresses.",
+            "Review GCP service-account keys/token grants, Vault roles and Kubernetes service-account tokens used from agent or C2 addresses.",
         ]),
         step(4, "Abandon probe PRs, delete branches, verify reverts", step4, [
             "Abandon probe PRs and delete wfx-docs / chore/xxxxxxxx / ci-check-NNNN branches (the push log keeps the evidence); delete build-audit-* pipelines.",

@@ -128,7 +128,7 @@ Covers credential harvesting ("loot") and exfiltration through repositories and 
 | WFX-012 | Pipeline definitions changed on unmerged branches without review |
 | WFX-013 | New identities touching CI/CD or security-sensitive files |
 | WFX-014 | Anti-forensic cleanup: five or more refs deleted by one identity within an hour |
-| WFX-015 | **The "wfx" GitHub Actions CI-secret-stealer campaign** (Nov 2026): payload build IDs and strings, C2 endpoints, the campaign Telegram chat, injected step names, `.ci-xxxxxx.sh` payload scripts and loot markers - from the same `iocs.yaml` as [wfx-loot](#wfx-loot-campaign-scanner-for-github) |
+| WFX-015 | **The "wfx" CI-secret-stealer campaign** (Nov 2026, first seen in GitHub Actions): payload build IDs and strings, C2 endpoints, the campaign Telegram chat, injected step names, `.ci-xxxxxx.sh` payload scripts and loot markers - from the same `iocs.yaml` as [wfx-loot](#wfx-loot-campaign-scanner-for-azure-devops) |
 
 Findings are mapped to MITRE ATT&CK techniques and OWASP CI/CD risks (CICD-SEC-4, CICD-SEC-6).
 
@@ -140,64 +140,78 @@ Findings are mapped to MITRE ATT&CK techniques and OWASP CI/CD risks (CICD-SEC-4
 
 ---
 
-## wfx-loot: campaign scanner for GitHub
+## wfx-loot: campaign scanner for Azure DevOps
 
-`wfx-loot` ships in the same package. It is a **defensive, read-only** detection and IOC scanner for the "wfx" GitHub Actions CI-secret-stealer campaign (window from 2026-11-10).
+`wfx-loot` ships in the same package. It is a **defensive, read-only** detection and IOC scanner for the "wfx" CI-secret-stealer campaign (window from 2026-11-10) in Azure DevOps: Azure Repos history, Azure Pipelines (YAML, runs, logs, artifacts, run summaries), the Library, service connections, service hooks and the organisation audit log.
 
-* It sends GET requests only: to the GitHub API, and to the npm registry when you opt in.
+* It sends GET requests only: to `dev.azure.com` and `auditservice.dev.azure.com`, and to the npm registry when you opt in. Any other host or method is refused in code.
 * It never contacts Telegram or any IOC host, and never uses a secret it finds.
 * Every secret-like value is masked (first 4 and last 4 characters) in every output, including the resume state file.
+* Repository text (commit messages, file names, log lines) is printed with `##vso[` defused, so a malicious commit cannot issue Azure Pipelines logging commands through the scanner's output.
 
 ```bash
-export GITHUB_TOKEN=...                                   # read-only token; never passed on the command line
-uv run wfx-loot scan --org my-org --since 2026-11-10      # every repository of an organisation or user
-uv run wfx-loot scan --repo my-org/api --repo my-org/web  # single repositories
-uv run wfx-loot scan --local ./api=my-org/api             # a local clone (no API needed; add a token for API checks)
-uv run wfx-loot scan --org my-org --logs cloudtrail:./exports/ct --logs ./exports/entra-signins.json \
-                     --affected-csv affected_repos.csv --registry-lookups
-uv run wfx-loot checklist                                 # all 59 checklist items and 7 hardening controls
-uv run wfx-loot iocs                                      # IOC set version and counts
+export AZURE_DEVOPS_PAT=...                                  # read-only PAT; never passed on the command line
+uv run wfx-loot scan --org my-org --since 2026-11-10         # every repository of an organisation
+uv run wfx-loot scan --project my-org/web                    # one project
+uv run wfx-loot scan --repo my-org/web/api --repo https://dev.azure.com/my-org/web/_git/site
+uv run wfx-loot scan --local ./api=my-org/web/api            # a local clone (no API needed; add a PAT for API checks)
+uv run wfx-loot scan --org my-org --fetch-logs --logs cloudtrail:./exports/ct --logs ./exports/entra-signins.json \
+                     --logs ado-audit:./exports/auditlog.csv --affected-csv affected_repos.csv --registry-lookups
+uv run wfx-loot checklist                                    # all 59 checklist items and 7 hardening controls
+uv run wfx-loot iocs                                         # IOC set version and counts
 uv run wfx-loot render wfx-loot-report/wfx-loot-report.json --format html
 ```
 
+**Token.** The token is read from the environment only: `AZURE_DEVOPS_PAT`, then `AZURE_DEVOPS_EXT_PAT`, then `SYSTEM_ACCESSTOKEN` (the pipeline job token, sent as a Bearer token), or the variable named by `--token-env NAME`. Give the PAT read-only scopes:
+
+| Scope | Used for |
+|---|---|
+| Code (Read) | repositories, clones, pull requests, pushes, statuses, branch policies |
+| Build (Read) | pipeline definitions, runs, deleted runs, logs, artifacts, run summaries, job-token settings |
+| Variable Groups (Read), Secure Files (Read), Service Connections (Read) | exposure mapping (which secrets and connections each pipeline can reach) |
+| Service Hooks (Read) | service-hook subscriptions created in the window (`--org` / `--project` only) |
+| Audit Log (Read) | run deletions, PAT/SSH-key creation and use, policy bypasses, new extensions and connections |
+
+Missing scopes do not break the scan: the affected items are reported as "not checked" with the reason.
+
 **What it checks (nine modules)**
 
-1. Affected repositories (seed list, campaign accounts, `affected_repos.csv`, forks, dependents).
-2. Git and GitHub IOCs (probe PRs, campaign branches, sandwich commits, deleted runs, forged statuses, loot artifacts and caches, step summaries).
-3. File IOCs (payload names, hashes, build IDs, strings, `toJSON(secrets)`, runtime tokens, lifecycle hooks, `Runner.Worker` memory reads, injected steps).
-4. Network (C2 endpoints, raw-IP:8080 and `/exfil` uploads, runner egress).
-5. Telegram exfiltration paths, detected only and never contacted (chat IDs, Bot API calls, bot tokens, multipart uploads, runner egress).
+1. Affected repositories (seed list, campaign accounts, `affected_repos.csv`, repositories imported or mirrored from an affected GitHub repository, forks, dependents through pipeline `resources.repositories`, submodules and manifests).
+2. Git and Azure DevOps IOCs (probe PRs, campaign branches, sandwich commits, deleted runs and pipelines, forged statuses, `wfx-loot-<id>` artifacts, `wfx-` cache keys, run summaries).
+3. File IOCs (payload names, hashes, build IDs, strings, `convertToJson(variables)` / `toJSON(secrets)`, `System.AccessToken` and runtime tokens, `addSpnToEnvironment`, lifecycle hooks, `Agent.Worker` memory reads, injected steps).
+4. Network (C2 endpoints, raw-IP:8080 and `/exfil` uploads, agent egress).
+5. Telegram exfiltration paths, detected only and never contacted (chat IDs, Bot API calls, bot tokens, multipart uploads, agent egress).
 6. Packages (Packagist, Go, lockfile IOCs, window releases, new install scripts).
-7. Cloud persistence from log exports (AWS keys and trust policies, GitHub OIDC role assumptions, Entra `wfx-ci-*` credentials, Azure CLI token reuse, GCP, Vault, Kubernetes).
-8. Exposure mapping (reachable secrets, token permissions, OIDC, credential classes, re-compromised repositories).
-9. Heuristics.
+7. Cloud persistence from log exports (AWS keys and trust policies, workload-identity-federation and OIDC role assumptions attributed to `sc://org/project/connection` subjects, Entra `wfx-ci-*` credentials, Azure CLI token reuse, GCP, Vault, Kubernetes).
+8. Exposure mapping (variable groups, secure files and service connections each pipeline can reach, job-token scope, `persistCredentials`, workload identity, credential classes, re-compromised repositories).
+9. Heuristics (macro funnels, fork builds with secrets, direct pushes and policy bypasses, new service hooks and extensions, token use from new IPs).
 
-**Inputs.** `--logs [KIND:]PATH` accepts files or directories. The kind is auto-detected, or you can give it explicitly as one of `cloudtrail`, `iam-credential-report`, `iam-auth-details`, `entra-audit`, `entra-signin`, `entra-fic`, `gcp-audit`, `vault-audit`, `k8s-audit`, `github-audit` or `egress`. With `--org`, the organisation's webhooks, app installations and audit log are also read through the API (the audit log is available on Enterprise Cloud only).
+**Inputs.** `--logs [KIND:]PATH` accepts files or directories. The kind is auto-detected, or you can give it explicitly as one of `cloudtrail`, `iam-credential-report`, `iam-auth-details`, `entra-audit`, `entra-signin`, `entra-fic`, `gcp-audit`, `vault-audit`, `k8s-audit`, `ado-audit` (an Azure DevOps audit-log export, JSON or CSV) or `egress`. With `--org` or `--project`, the organisation's service hooks and audit log are also read through the API, with a 30-day baseline before the window for "new IP" checks; `--no-org-checks` turns that off. `--agent-cidr` names your self-hosted agent or NAT egress ranges.
 
 **Outputs**, written to `--out` (default `./wfx-loot-report/`):
 
-* Formats: console summary, `wfx-loot-report.json`, `wfx-loot-report.sarif` (SARIF 2.1.0, for code scanning) and a self-contained `wfx-loot-report.html` with no scripts.
+* Formats: console summary, `wfx-loot-report.json`, `wfx-loot-report.sarif` (SARIF 2.1.0) and a self-contained `wfx-loot-report.html` with no scripts.
 * Severities: CRITICAL, HIGH, MEDIUM and INFO.
 * Every repository gets a checklist with ✅ pass, ❌ fail or ➖ not checked for each item. "Not checked" always states the missing input; missing data never counts as a pass.
-* The remediation playbook has five steps: lock accounts, rotate secrets, remove cloud persistence, close PRs and verify reverts, remove bad package versions.
-* The hardening section covers controls H1–H7: CODEOWNERS on workflows, no direct pushes, read-only `GITHUB_TOKEN`, app-bound required checks, scoped OIDC, `npm ci --ignore-scripts`, and actions pinned by SHA.
+* The remediation playbook has five steps: lock accounts and revoke their PATs, rotate every reachable secret and service connection, remove cloud persistence, abandon probe PRs and verify reverts, remove bad package versions.
+* The hardening section covers controls H1–H7: required reviewers on pipeline files, no direct pushes to the default branch, a least-privilege job token (job authorization scope limited to the project, no `persistCredentials`), required checks bound to an identity, service connections scoped to named pipelines and using workload identity federation, `npm ci --ignore-scripts`, and templates and actions pinned to a tag or commit.
 
 **Exit codes:** 0 means no finding at or above `--fail-on` (default `high`), 1 means there is one, and 2 means a usage or IOC-file error.
 
-**Scale and resume.** Repositories are scanned in parallel (`--workers 4`). Rate limits pause the scan, up to `--max-wait` seconds. If the scan has to stop, finished repositories are kept in `wfx-loot.state.json`, and `--resume` continues from there.
+**Scale and resume.** Repositories are scanned in parallel (`--workers 4`). Azure DevOps throttling (`Retry-After`) pauses the scan, up to `--max-wait` seconds. If the scan has to stop, finished repositories are kept in `wfx-loot.state.json`, and `--resume` continues from there.
 
 **Updating IOCs.** IOCs live in [`src/wfx_loot/iocs.yaml`](src/wfx_loot/iocs.yaml), with network indicators stored defanged. You can merge additions without editing it: `--iocs my-update.yaml` unions lists and overrides scalars. DDF-Paw's WFX-015 check reads the same file.
 
-**GitHub Action.** [`action.yml`](action.yml) is a composite action that uses no third-party actions and passes inputs only through the environment.
+**Azure Pipelines.** Inside a pipeline (`TF_BUILD=True`, or `--azure-pipelines`) wfx-loot also writes `##vso[task.logissue]` errors and warnings, uploads a markdown run summary and sets the output variable `wfxLootVerdict`.
 
-* It scans the checked-out repository by default; check it out with `fetch-depth: 0`. Alternatively, give it `org:` and a read-only token.
-* It writes `::error` annotations and a job summary containing the checklist, and exposes the SARIF path as an output.
-* A full example is in [`examples/wfx-loot-workflow.yml`](examples/wfx-loot-workflow.yml).
+* Map the PAT from a secret variable through `env:` (`AZURE_DEVOPS_PAT: $(WFX_LOOT_PAT)`); secret variables are never passed to scripts automatically.
+* Check out with `fetchDepth: 0` to scan the pipeline's own repository with `--local`.
+* A full scheduled example, which publishes the SARIF as `CodeAnalysisLogs` and the reports as a pipeline artifact, is in [`examples/wfx-loot-azure-pipelines.yml`](examples/wfx-loot-azure-pipelines.yml).
 
 **Docker:**
 
 ```bash
-docker run --rm -e GITHUB_TOKEN -v "$PWD/out:/out" ddf-paw uv run wfx-loot scan --org my-org --out /out
+docker run --rm -e AZURE_DEVOPS_PAT -v "$PWD/out:/out" ddf-paw uv run wfx-loot scan --org my-org --out /out
 ```
 
 The output folder must be writable by uid 10001.

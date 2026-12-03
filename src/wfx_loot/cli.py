@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -58,13 +59,20 @@ def _formats(value: str) -> list[str]:
     return out
 
 
+def _env_name(value: str) -> str:
+    """--token-env takes a variable NAME; refuse anything else so a token pasted there is never kept or echoed."""
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", value or ""):
+        raise argparse.ArgumentTypeError("expects the NAME of an environment variable (for example AZURE_DEVOPS_PAT), not a token")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="wfx-loot", description="Read-only detection and IOC scanner for the 'wfx' CI-secret-stealer campaign in Azure DevOps "
+    p = argparse.ArgumentParser(prog="wfx-loot", allow_abbrev=False, description="Read-only detection and IOC scanner for the 'wfx' CI-secret-stealer campaign in Azure DevOps "
                                                              "(Azure Repos, Azure Pipelines, organisation audit log) and exported cloud logs.")
     p.add_argument("--version", action="version", version=f"wfx-loot {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("scan", help="scan Azure DevOps repositories (organisation, project, single repos, local clones) and logs")
+    s = sub.add_parser("scan", allow_abbrev=False, help="scan Azure DevOps repositories (organisation, project, single repos, local clones) and logs")
     t = s.add_argument_group("targets")
     t.add_argument("--org", action="append", default=[], metavar="ORG", help="Azure DevOps organisation name or https://dev.azure.com/ORG URL (repeatable)")
     t.add_argument("--project", action="append", default=[], metavar="ORG/PROJECT", help="one project of an organisation (repeatable)")
@@ -80,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--since", metavar="DATE", help="window start (default: campaign start from iocs.yaml, 2026-11-10)")
     w.add_argument("--until", metavar="DATE", help="window end (default: now)")
     g = s.add_argument_group("Azure DevOps")
-    g.add_argument("--token-env", metavar="VAR",
+    g.add_argument("--token-env", metavar="VAR", type=_env_name,
                    help="environment variable holding the token (default AZURE_DEVOPS_PAT, then AZURE_DEVOPS_EXT_PAT, then SYSTEM_ACCESSTOKEN)")
     g.add_argument("--no-clone", action="store_true", help="API checks only; do not clone (git-based items become 'not checked')")
     g.add_argument("--fetch-logs", action="store_true", help="read pipeline-run logs of suspicious runs in memory (Modules 2.8/2.9/4.1/5.1)")
@@ -118,14 +126,14 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--git-timeout", type=int, default=1800, metavar="SEC")
     o.add_argument("-q", "--quiet", action="store_true", help="no progress lines")
 
-    c = sub.add_parser("checklist", help="print every checklist item and hardening control")
+    c = sub.add_parser("checklist", allow_abbrev=False, help="print every checklist item and hardening control")
     c.add_argument("--markdown", action="store_true")
 
-    i = sub.add_parser("iocs", help="validate and summarise the IOC set")
+    i = sub.add_parser("iocs", allow_abbrev=False, help="validate and summarise the IOC set")
     i.add_argument("--iocs", action="append", default=[], metavar="FILE", help="extra IOC YAML to merge and validate")
     i.add_argument("--show", action="store_true", help="print the merged IOC YAML (network IOCs stay defanged)")
 
-    r = sub.add_parser("render", help="re-render a JSON report as console/sarif/html")
+    r = sub.add_parser("render", allow_abbrev=False, help="re-render a JSON report as console/sarif/html")
     r.add_argument("report", help="wfx-loot-report.json")
     r.add_argument("--format", type=_formats, default=["console"], metavar="LIST")
     r.add_argument("--out", metavar="DIR", help="directory for sarif/html (default: next to the report)")

@@ -88,8 +88,9 @@ def console(report: dict, stream: IO | None = None, top: int = 15) -> None:
             loc = f.get("path") or f.get("source") or ""
             w(f"  [{f['severity'][:4].upper():<4}] {f['check']:<5} {(f.get('repo') or 'environment')}: {f['title'][:110]}" + (f"  ({loc[:60]})" if loc else "") + "\n")
     w("\nRemediation playbook:\n")
+    width = max([48] + [len(x['title']) for x in report["playbook"]])
     for st in report["playbook"]:
-        w(f"  {st['step']}. {st['title']:<48} {'ACTION: ' + str(len(st['items'])) + ' item(s)' if st['status'] == 'action' else 'nothing found'}\n")
+        w(f"  {st['step']}. {st['title']:<{width}} {'ACTION: ' + str(len(st['items'])) + ' item(s)' if st['status'] == 'action' else 'nothing found'}\n")
     if report["errors"]:
         w("\nScan notes:\n" + "".join(f"  ! {e}\n" for e in report["errors"][:20]))
     w("\n")
