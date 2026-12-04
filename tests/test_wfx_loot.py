@@ -194,6 +194,47 @@ def test_new_content_patterns():
     assert any(h.check == "M3.7" for h in scan("package.json", '{"scripts": {"build": "bash .ci-7arkno.sh && tsc"}}'))
 
 
+def test_text_indicators():
+    """Free text (PR descriptions, comments, commit messages): every IOC kind of the campaign table, no look-alikes."""
+    iocs = load_iocs()
+    text = ("<!--WFX-BEGIN--> artifact wfx-loot-48213, ./.ci-a4oytg.sh, .github/workflows/build-audit-x1y2z3.yml, docs/wfx-audit.md, "
+            f"key: wfx-linux-1, credential wfx-ci-deploy, http://{fx.C2_V2}:8080/exfil, chat {fx.CHAT}, bot {fx.CAMPAIGN_BOT}, WF_CALLBACK, 7e98da49")
+    hits = {h.item: h for h in iocs.text_indicators(text)}
+    assert set(hits) == {"M2.9", "M2.7", "M3.1", "M2.1", "M2.8", "M7.4", "M4.1", "M5.1", "M5.3", "M3.4", "M3.3"}
+    assert hits["M2.9"].severity == "critical" and hits["M7.4"].label == "federated credential wfx-ci-deploy"
+    assert "[.]" in hits["M4.1"].label and fx.CAMPAIGN_BOT.split(":")[1] not in hits["M5.3"].label  # defanged, masked
+    benign = "LGTM. wfx-loot-report.html, chore/refactor, foo.ci-abcdef.sh, build-audit-notes.md, the key: value pair, 7e98da490"
+    assert iocs.text_indicators(benign) == []
+    assert iocs.commit_subject(" ci: cleanup ") == "revert" and iocs.commit_subject("ci: refresh build cache") == "payload"
+    assert iocs.commit_subject("ci: refresh build caches") is None
+    assert iocs.git_notes["^ci-check-[0-9]{4}$"] == "attacker branch"
+
+
+def test_pr_comment_threads(infected):
+    """M2.11: the loot marker in a probe-PR comment and the persistence credential named in a review comment."""
+    rep, az = infected["report"], infected["az"]
+    m211 = {f["data"]["number"]: f for f in _findings(rep, "M2.11", fx.INFECTED)}
+    assert m211[7]["severity"] == "critical" and "<!--WFX-BEGIN-->" in m211[7]["title"]
+    assert m211[7]["url"].endswith("/pullrequest/7?discussionId=1") and m211[7]["actor"] == "probe-one@ext.test"
+    assert "placeholder" not in json.dumps(rep)  # nothing after a loot marker is copied into the report
+    assert set(m211[10]["data"]["indicators"]) == {"federated credential wfx-ci-backup", "loot artifact wfx-loot-100"}
+    assert "comment on src/app.js" in m211[10]["title"]
+    # Probe PRs are read first.
+    read = [int(q.url.path.split("/")[-2]) for q in az.requests if q.url.path.endswith("/threads")]
+    assert read[:2] == [8, 7] and set(read) == {7, 8, 9, 10}
+
+
+def test_artifact_and_credential_names_in_files():
+    from wfx_loot.rules import ContentScanner
+
+    sc = ContentScanner(load_iocs())
+    yml = "steps:\n- publish: $(Agent.TempDirectory)/out\n  artifact: wfx-loot-$(Build.BuildId)\n"
+    assert any(h.check == "M2.7" and h.severity == "high" for h in sc.scan("azure-pipelines.yml", yml.encode()))
+    tf = 'resource "azurerm_federated_identity_credential" "x" {\n  name = "wfx-ci-prod"\n}\n'
+    assert any(h.check == "M7.4" and "wfx-ci-prod" in h.title for h in sc.scan("infra/main.tf", tf.encode()))
+    assert not [h for h in sc.scan("scripts/r.sh", b"cp wfx-loot-report.json out/\n") if h.check == "M2.7"]
+
+
 def test_exposure_mapping(infected):
     rep = infected["report"]
     r = next(x for x in rep["repos"] if x["repo"] == fx.INFECTED)
@@ -662,7 +703,7 @@ def test_ddf_paw_pack_uses_campaign_iocs(tmp_path):
     from ddf_paw.config import Settings
     from ddf_paw.engine import run_scan
 
-    fx.build_infected(tmp_path / "infected")
+    info = fx.build_infected(tmp_path / "infected")
     fx.build_clean(tmp_path / "clean")
     settings = Settings(data_dir=tmp_path / "data", allow_local=True)
     rep = run_scan(str(tmp_path / "infected"), settings)
@@ -673,6 +714,17 @@ def test_ddf_paw_pack_uses_campaign_iocs(tmp_path):
     assert {"wfx.campaign-build-id", "wfx.campaign-c2", "wfx.campaign-tg-chat", "wfx.campaign-string",
             "wfx.campaign-step", "wfx.campaign-ci-script"} <= rules
     assert any(f["title"].startswith("wfx payload file: .ci-a4oytg.sh") for f in found)
+    assert any(f["title"] == "wfx probe file: docs/wfx-audit.md" and f["severity"] == "high" for f in found)
+    # WFX-016: the git footprint (branch names, commit subjects, the revert sandwich) - no API here, so no PRs.
+    git = {f["title"]: f for f in rep["findings"] if f["check_id"] == "WFX-016"}
+    assert {"Campaign branch 'wfx-docs' (probe pull request branch)", "Campaign branch 'chore/ab12cd34' (throwaway payload branch)",
+            "Campaign branch 'chore/9f8e7d6c' (throwaway payload branch)"} <= set(git)
+    sandwich = git["Sandwich commit: 'chore: add ci helper' undone by 'ci: restore' 40 s later"]
+    assert sandwich["severity"] == "critical" and sandwich["evidence"]["revert_commit"] == info["revert"]
+    pre = git["Campaign commit message 'chore: add ci helper' (install-hook variant)"]
+    assert pre["severity"] == "high" and pre["location"] == f"commit {info['precursor']}"
+    row16 = next(c for c in rep["checklist"] if c["id"] == "WFX-016")
+    assert row16["status"] == "fail" and "not checked (no Azure DevOps API access)" in row16["summary"]
     blob = json.dumps(rep)
     assert fx.BOT_TOKEN not in blob and fx.BOT_TOKEN.split(":")[1] not in blob  # snippets are masked
     clean_rep = run_scan(str(tmp_path / "clean"), settings)

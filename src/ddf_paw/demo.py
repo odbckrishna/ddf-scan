@@ -39,7 +39,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "weeks": 39,
         "events": {"secret", "dotenv", "cradle", "self_approval", "no_approval", "bypass", "release", "rejection",
                    "rubber_stamp", "tamper", "root", "clock", "stale", "leftovers", "active_pr", "abandoned",
-                   "intruder", "push_log"},
+                   "intruder", "push_log", "wfx"},
     },
     "moderate": {
         "weeks": 32,
@@ -99,6 +99,7 @@ class DemoRepoBuilder:
         self.pushes: list[dict[str, Any]] = []
         self.creators: dict[str, str] = {}
         self.extra_changes: dict[str, list[str]] = {}
+        self.threads: dict[int, list[dict[str, Any]]] = {}
         self._pr_id = 100
         self._push_id = 5000
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
@@ -354,11 +355,23 @@ class DemoRepoBuilder:
             self._intruder(branch, pipeline)
         if "push_log" in on:
             self._push_log_events()
+        if "wfx" in on:
+            self._wfx_campaign()
         self.git("checkout", "-q", "main")
+
+    def thread(self, pr_id: int, comments: list[tuple[str, datetime, str]], path: str | None = None) -> None:
+        tid = sum(len(v) for v in self.threads.values()) + 1
+        self.threads.setdefault(pr_id, []).append({
+            "id": tid, "isDeleted": False, "threadContext": {"filePath": f"/{path}"} if path else None,
+            "comments": [{"id": i + 1, "author": _ident(who), "publishedDate": _iso(when), "commentType": "text", "content": text}
+                         for i, (who, when, text) in enumerate(comments)],
+        })
 
     def _active_pr(self, branch) -> None:
         now = self.now
         cobranch_sha = branch("feature/checkout-redesign", "priya", now - timedelta(days=50), {"src/checkout.py": "STEP = 2\n"}, "Checkout redesign")
+        self.thread(self._pr_id + 1, [("marco", now - timedelta(days=45), "Please move the payment step into its own module."),
+                                      ("priya", now - timedelta(days=44), "Done in the next push.")], path="src/checkout.py")
         self.pr(
             title="Checkout redesign", status="active", createdBy=_ident("priya"), creationDate=_iso(now - timedelta(days=46)),
             sourceRefName="refs/heads/feature/checkout-redesign", targetRefName="refs/heads/main",
@@ -423,6 +436,42 @@ class DemoRepoBuilder:
         self.push("alex", now - timedelta(days=58), [("refs/tags/v1.0", tag, _fake_sha("moved-tag"))])
 
 
+    def _wfx_campaign(self) -> None:
+        """The footprint of the "wfx" CI secret-stealer campaign: a probe pull request from wfx-docs (abandoned,
+        branch deleted) with the loot marker in a comment, and an attacker branch carrying a payload commit undone
+        38 s later. Names and messages only: the planted script exits before doing anything."""
+        now = self.now
+        t = now - timedelta(days=9, hours=-2)
+        probe = _fake_sha("wfx-docs")
+        self.push("jordan", t, [("refs/heads/wfx-docs", ZERO_SHA, probe)])
+        self.extra_changes[probe] = ["docs/wfx-audit.md"]
+        pr = self.pr(
+            title="docs: dependency audit notes", description="Routine dependency audit notes", status="abandoned",
+            createdBy=_ident("jordan"), creationDate=_iso(t + timedelta(minutes=2)), closedDate=_iso(t + timedelta(minutes=41)),
+            closedBy=_ident("jordan"), sourceRefName="refs/heads/wfx-docs", targetRefName="refs/heads/main", reviewers=[],
+            lastMergeSourceCommit={"commitId": probe},
+        )
+        self.thread(pr["pullRequestId"], [
+            ("jordan", t + timedelta(minutes=9), "Audit run finished.\n<!--WFX-BEGIN-->\n(demo placeholder - no data)\n<!--WFX-END-->"),
+        ])
+        self.thread(pr["pullRequestId"], [
+            ("marco", t + timedelta(hours=20), "Who added the federated credential wfx-ci-payments to prod-arm? Run 48213 also "
+                                               "published an artifact named wfx-loot-48213."),
+        ])
+        self.push("jordan", t + timedelta(minutes=42), [("refs/heads/wfx-docs", probe, ZERO_SHA)])
+
+        t2 = now - timedelta(days=8, hours=-3)
+        name = "ci-check-4821"
+        self.git("checkout", "-q", "-b", name, "main", who="jordan", when=t2)
+        original = (self.root / "azure-pipelines.yml").read_text(encoding="utf-8")
+        self.commit({".ci-k3x9q2.sh": "exit 0\n# Demo stand-in for a wfx payload helper: inert, never runs.\n",
+                     "azure-pipelines.yml": original + "- script: bash .ci-k3x9q2.sh\n  displayName: Restore cache k3x9\n"},
+                    "ci: refresh build cache", "jordan", t2)
+        tip = self.commit({".ci-k3x9q2.sh": None, "azure-pipelines.yml": original}, "ci: cleanup", "jordan", t2 + timedelta(seconds=38))
+        self.git("checkout", "-q", "main", who="jordan", when=t2)
+        self.create_branch_event(name, "jordan", t2 + timedelta(minutes=1), tip)
+
+
 class DemoAzureClient:
     """Mimics the subset of the Azure DevOps REST API that DDF-Paw reads."""
 
@@ -444,6 +493,9 @@ class DemoAzureClient:
 
     def pushes(self, limit: int, since=None, until=None) -> list[dict]:
         return sorted(self.b.pushes, key=lambda p: -p["pushId"])[:limit]
+
+    def pull_request_threads(self, pr_id: int) -> list[dict]:
+        return self.b.threads.get(pr_id, [])
 
     def commit_changes(self, sha: str) -> list[str]:
         return self.b.extra_changes.get(sha, [])

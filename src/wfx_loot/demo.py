@@ -333,6 +333,22 @@ def ado_for_infected(az: FakeAzureDevOps, info: dict) -> None:
          "sourceRefName": "refs/heads/x"},
     ]
     az.add(f"{b}/pullrequests", {"value": prs, "count": len(prs)})
+    # Comment threads: the loot marker posted on the probe PR, a reviewer naming the persistence credential and the
+    # artifact, and an ordinary review comment.
+    az.add(f"{b}/pullRequests/7/threads", {"value": [
+        {"id": 1, "comments": [{"id": 1, "author": {"displayName": "Probe One", "uniqueName": "probe-one@ext.test"},
+                                "publishedDate": "2026-11-14T08:05:00Z", "commentType": "text",
+                                "content": "Audit finished.\n<!--WFX-BEGIN-->\n(sample placeholder)\n<!--WFX-END-->"}]},
+        {"id": 2, "comments": [{"id": 1, "author": {"displayName": "System"}, "commentType": "system",
+                                "publishedDate": "2026-11-14T08:30:00Z", "content": "Probe One abandoned the pull request"}]},
+    ]})
+    az.add(f"{b}/pullRequests/10/threads", {"value": [
+        {"id": 3, "threadContext": {"filePath": "/src/app.js"}, "comments": [
+            {"id": 1, "author": {"displayName": "Dev One", "uniqueName": "dev@acme.test"}, "publishedDate": "2026-11-16T09:02:00Z",
+             "commentType": "text", "content": "Why is there a federated credential wfx-ci-backup on prod-arm, and an artifact wfx-loot-100?"},
+            {"id": 2, "author": {"displayName": "Admin", "uniqueName": "admin@acme.test"}, "publishedDate": "2026-11-16T09:03:00Z",
+             "commentType": "text", "content": "Looks good to me."}]},
+    ]})
     for n in (7, 8, 9, 10):
         az.add(f"{b}/pullRequests/{n}/iterations", {"value": [{"id": 1}]})
         path = f"/docs/note-{n}.md" if n != 10 else "/src/app.js"

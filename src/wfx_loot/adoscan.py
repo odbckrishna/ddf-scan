@@ -17,7 +17,7 @@ from typing import Any, Callable
 from wfx_loot.ado import PREVIEW, AzureDevOpsClient, AzureError, NotAvailable, RateLimitExhausted, enc
 from wfx_loot.iocs import IOCs
 from wfx_loot.mask import safe_evidence
-from wfx_loot.models import Collector, Finding, iso, parse_time
+from wfx_loot.models import Collector, Finding, iso, parse_time, sev_rank
 from wfx_loot.names import AdoName, github_name, parse_ado
 from wfx_loot.rules import classify, public_ipv4
 
@@ -49,6 +49,7 @@ class ApiOptions:
     max_artifact_builds: int = 200
     max_status_shas: int = 60
     max_log_runs: int = 15
+    max_pr_threads: int = 200  # pull requests whose comment threads are read (probe / campaign-branch PRs first)
     work_hours: tuple[int, int] = (7, 20)
     work_days: tuple[int, ...] = (0, 1, 2, 3, 4)
     tz_offset_minutes: int = 0
@@ -150,7 +151,9 @@ class RepoApiScanner:
         f["empty"] = not self.default_ref and not self.meta.get("size")
         self._fork()
         self._safe(["M1.1", "M1.2"], self._imports)
-        self._safe(["M2.1", "M2.2", "M9.4"], self._pulls)
+        self._safe(["M2.1", "M2.2", "M2.11", "M9.4"], self._pulls)
+        if "M2.11" not in self.col.skipped:
+            self._safe(["M2.11"], self._threads)
         self._safe(["M2.2", "M9.6"], self._pushes)
         self._safe(["M2.5", "M9.5"], self._definitions)
         probe = [p.get("pullRequestId") for p in self.prs if self._is_probe(p)]
@@ -243,6 +246,63 @@ class RepoApiScanner:
                 ))
         self.col.cover("M2.1", f"{len(self.prs)} PRs since {since.date()} (every status)")
         self.col.cover("M2.2", "PR source branches")
+
+    def _threads(self) -> None:
+        """M2.11: campaign indicators in PR descriptions (every PR in the window) and comment threads
+        (probe / campaign-branch PRs first, then the newest, up to max_pr_threads)."""
+        described = 0
+        for pr in self.prs:
+            text = f"{pr.get('title') or ''}\n{pr.get('description') or ''}"
+            if pr.get("description"):
+                described += 1
+            self._text_finding(pr, text, "description", pr.get("createdBy"), pr.get("creationDate"), self._pr_url(pr.get("pullRequestId")))
+
+        def newest(pr: dict) -> float:
+            t = parse_time(pr.get("creationDate"))
+            return -(t.timestamp() if t else 0.0)
+
+        todo = sorted(self.prs, key=lambda p: (not self._is_probe(p), newest(p)))[: max(0, self.opts.max_pr_threads)]
+        read = comments = 0
+        for pr in todo:
+            pid = pr.get("pullRequestId")
+            data, status = self.ado.get_optional(f"{self.repo_url}/pullRequests/{pid}/threads")
+            if data is None:
+                if status == 404:
+                    continue  # PR gone or no threads
+                raise NotAvailable(status, "pull request threads", str(pid))
+            read += 1
+            for t in data.get("value") or []:
+                if t.get("isDeleted"):
+                    continue
+                url = f"{self._pr_url(pid)}?discussionId={t.get('id')}"
+                path = ((t.get("threadContext") or {}).get("filePath") or "").lstrip("/")
+                for c in t.get("comments") or []:
+                    if c.get("isDeleted") or not c.get("content"):
+                        continue
+                    comments += 1
+                    self._text_finding(pr, str(c["content"]), f"comment on {path}" if path else "comment", c.get("author"),
+                                       c.get("publishedDate"), url, thread=t.get("id"))
+        note = f"{len(self.prs)} PR descriptions ({described} non-empty); {comments} comments in {read} PR(s)"
+        if len(self.prs) > len(todo):
+            note += f" (newest {len(todo)} of {len(self.prs)} PRs; probe PRs first)"
+        self.col.cover("M2.11", note)
+
+    def _text_finding(self, pr: dict, text: str, where: str, who: Any, when: Any, url: str, thread: Any = None) -> None:
+        hits = self.iocs.text_indicators(text)
+        if not hits:
+            return
+        pid = pr.get("pullRequestId")
+        sev = max((h.severity for h in hits), key=sev_rank)
+        labels = [h.label for h in hits]
+        h = hits[0]
+        self.col.add(Finding(
+            "M2.11", sev, f"PR !{pid} {where}: {labels[0]}" + (f" (+{len(labels) - 1} more)" if len(labels) > 1 else ""),
+            f"Campaign indicators in the {where} of PR !{pid} '{safe_evidence(pr.get('title') or '', 80)}': {'; '.join(labels[:8])}.",
+            source="Azure DevOps pull request comments" if thread is not None else "Azure DevOps pull requests",
+            url=url, time=when, actor=identity(who) if who else None, ref=pr.get("sourceRefName"),
+            evidence=safe_evidence(text[max(0, h.start - 120): h.end], 200),  # never what follows: after a loot marker comes loot
+            data={"number": pid, "thread": thread, "indicators": labels},
+        ))
 
     def _pushes(self) -> None:
         params = {"searchCriteria.includeRefUpdates": "true", "searchCriteria.fromDate": iso(self.opts.since - timedelta(days=1))}

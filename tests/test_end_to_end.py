@@ -1,5 +1,7 @@
 """Full pipeline against the synthetic demo repository + simulated Azure DevOps API."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -31,7 +33,7 @@ def titles(report, check_id):
     "check_id",
     ["BR-002", "BR-003", "BR-005", "BR-009", "PR-002", "PR-003", "PR-004", "PR-005", "PR-006", "PR-008", "PU-001",
      "CM-001", "CM-004", "SE-001", "PO-002", "PO-003", "PO-005", "AU-001",
-     "WFX-001", "WFX-003", "WFX-006", "WFX-009", "WFX-010", "WFX-011", "WFX-012", "WFX-013", "WFX-014"],
+     "WFX-001", "WFX-003", "WFX-006", "WFX-009", "WFX-010", "WFX-011", "WFX-012", "WFX-013", "WFX-014", "WFX-015", "WFX-016"],
 )
 def test_planted_anomalies_fail(report, check_id):
     assert status(report, check_id) == "fail", check_id
@@ -56,8 +58,25 @@ def test_specifics(report):
     assert deleted["release/0.9"]["deleted_by"] == "Marco Bianchi"
     assert deleted["ci-test-7731"]["lifetime_hours"] < 1
     assert sum(1 for d in deleted.values() if d["via_pr"]) >= 30
-    assert report["stats"]["prs_total"] == 42
+    assert report["stats"]["prs_total"] == 43
     assert 0 <= report["score"] <= 100 and report["grade"] in "ABCDF"
+
+
+def test_wfx_campaign_git_activity(report):
+    """Branch names, the probe PR (title, description), PR comments and commit subjects of the wfx campaign."""
+    f16 = {f["title"]: f for f in report["findings"] if f["check_id"] == "WFX-016"}
+    probe = next(f for t, f in f16.items() if t.startswith("Probe pull request !"))
+    assert probe["severity"] == "high" and probe["evidence"]["source_branch"] == "wfx-docs" and probe["actor"] == "Jordan Lee"
+    marker = next(f for t, f in f16.items() if "loot summary marker" in t)
+    assert marker["severity"] == "critical" and "?discussionId=" in marker["location"] and marker["actor"] == "Jordan Lee"
+    assert "demo placeholder" not in json.dumps(report, default=str)  # what follows a loot marker never reaches the report
+    named = next(f for t, f in f16.items() if "federated credential wfx-ci-payments" in t)
+    assert "loot artifact wfx-loot-48213" in named["evidence"]["indicators"] and named["actor"] == "Marco Bianchi"
+    assert {"Campaign branch 'wfx-docs' (probe pull request branch)", "Campaign branch 'ci-check-4821' (attacker branch)"} <= set(f16)
+    sandwich = next(f for t, f in f16.items() if t.startswith("Sandwich commit"))
+    assert sandwich["severity"] == "critical" and sandwich["evidence"]["seconds"] == 38
+    assert not any("Checkout redesign" in f["description"] for f in f16.values())  # ordinary review comments stay quiet
+    assert "pr_threads" in report["capabilities"]
 
 
 def test_api_flow(tmp_path, report):

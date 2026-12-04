@@ -66,6 +66,26 @@ class Endpoint:
     regex: re.Pattern
 
 
+@dataclass(frozen=True)
+class TextHit:
+    """A campaign indicator in free text: a pull-request description or comment, a commit message."""
+
+    item: str  # the wfx-loot checklist item the indicator belongs to
+    severity: str  # critical | high | medium
+    label: str  # what matched; defanged, never a secret
+    start: int
+    end: int
+
+
+def _unanchor(pattern: str) -> str:
+    """'(^|/)\\.ci-[a-z0-9]{6}\\.sh$' -> '\\.ci-[a-z0-9]{6}\\.sh': a path/name pattern usable inside running text."""
+    for prefix in ("(^|/)", "(?:^|/)", "^"):
+        if pattern.startswith(prefix):
+            pattern = pattern[len(prefix):]
+            break
+    return pattern[:-1] if pattern.endswith("$") and not pattern.endswith("\\$") else pattern
+
+
 @dataclass
 class IOCs:
     raw: dict
@@ -127,8 +147,38 @@ class IOCs:
     credential_endpoint_types: dict[str, str] = field(default_factory=dict)
     oidc_issuers: list[str] = field(default_factory=list)
     versions: dict[str, dict] = field(default_factory=dict)
+    fic_name_res: list[re.Pattern] = field(default_factory=list)
+    git_notes: dict[str, str] = field(default_factory=dict)  # branch pattern / commit subject -> what it is
+    _text_rules: list | None = field(default=None, repr=False, compare=False)
 
     # ------------------------------------------------------------------ helpers
+
+    def text_indicators(self, text: str, limit: int = 20) -> list[TextHit]:
+        """Campaign indicators in free text - pull-request descriptions and comment threads, commit messages:
+        the loot marker, payload build IDs and strings, C2 endpoints, the campaign Telegram chat and bot,
+        payload and probe file names, wfx-loot-<run id> artifacts, wfx- cache keys and wfx-ci-* federated
+        credentials. One hit per distinct indicator, in text order."""
+        if not text:
+            return []
+        if self._text_rules is None:
+            self._text_rules = _text_rules(self)
+        hits: dict[str, TextHit] = {}
+        for item, sev, rx, label in self._text_rules:
+            for m in rx.finditer(text):
+                lab = label(m) if callable(label) else label
+                if lab not in hits:
+                    hits[lab] = TextHit(item, sev, lab, m.start(), m.end())
+                if len(hits) >= limit:
+                    break
+        return sorted(hits.values(), key=lambda h: h.start)[:limit]
+
+    def commit_subject(self, subject: str) -> str | None:
+        """'payload' for a campaign payload subject ('ci: refresh build cache'), 'revert' for a clean-up subject
+        ('ci: restore', 'ci: cleanup' - also ordinary messages), None otherwise. Exact first line, like the campaign."""
+        s = (subject or "").strip()
+        if s in self.revert_messages:
+            return "revert"
+        return "payload" if s in self.commit_messages else None
 
     def affected_entry(self, full_name: str) -> dict | None:
         return self.affected_repos.get(full_name.lower())
@@ -249,6 +299,7 @@ def compile_iocs(raw: dict, digest: str = "") -> IOCs:
     ioc.branch_res = [_compile(p, "git.branch_patterns") for p in g.get("branch_patterns") or []]
     ioc.commit_messages = {m.strip() for m in g.get("commit_messages") or []}
     ioc.revert_messages = {m.strip() for m in g.get("revert_messages") or []}
+    ioc.git_notes = {str(k).strip(): str(v) for k, v in (g.get("notes") or {}).items()}
     ioc.sandwich_window = int(g.get("sandwich_window_seconds", 60))
     ioc.quick_revert_window = int(g.get("quick_revert_window_seconds", 180))
     ioc.artifact_res = [_compile(p, "git.artifact_patterns") for p in g.get("artifact_patterns") or []]
@@ -344,7 +395,49 @@ def compile_iocs(raw: dict, digest: str = "") -> IOCs:
     if ioc.cloud.get("github_oidc_issuer"):  # older IOC files
         issuers = list(issuers) + [ioc.cloud["github_oidc_issuer"]]
     ioc.oidc_issuers = [str(i).lower().removeprefix("https://").rstrip("/") for i in issuers] or ["vstoken.dev.azure.com"]
+    ioc.fic_name_res = [_compile(p, "cloud.entra.fic_name_patterns")
+                        for p in (ioc.cloud.get("entra") or {}).get("fic_name_patterns") or ["^wfx-ci-"]]
     return ioc
+
+
+def _text_rules(ioc: IOCs) -> list[tuple[str, str, re.Pattern, Any]]:
+    """(checklist item, severity, regex, label or label(match)) for IOCs.text_indicators."""
+    rules: list[tuple[str, str, re.Pattern, Any]] = []
+
+    def add(item: str, sev: str, pattern: str, label: Any, what: str) -> None:
+        rules.append((item, sev, _compile(pattern, what), label))
+
+    for mk in ioc.summary_markers:
+        add("M2.9", "critical", re.escape(mk), f"loot summary marker {mk}", "git.step_summary_markers")
+    for bid, ver in ioc.build_ids.items():
+        add("M3.3", "critical", rf"(?<![0-9A-Fa-f]){re.escape(bid)}(?![0-9A-Fa-f])", f"payload build ID {bid} ({ver})", "files.build_ids")
+    for ep in ioc.endpoints:
+        rules.append(("M4.1", "critical", ep.regex, f"C2 endpoint {ep.defanged}" + (f" ({ep.version})" if ep.version else "")))
+    for cid in ioc.tg_chat_ids:
+        add("M5.1", "critical", rf"(?<!\d){re.escape(cid)}(?!\d)", f"campaign Telegram chat {cid}", "telegram.chat_ids")
+    if ioc.tg_campaign_bot_ids:
+        bots = "|".join(map(re.escape, sorted(ioc.tg_campaign_bot_ids)))
+        add("M5.3", "critical", rf"(?<!\d)({bots}):[A-Za-z0-9_-]{{20,}}", lambda m: f"campaign Telegram bot token {m.group(1)}:****",
+            "telegram.campaign_bot_ids")
+    for s in ioc.strings:
+        add("M3.4", "high", rf"(?<![A-Za-z0-9_]){re.escape(s)}(?![A-Za-z0-9_])", f"payload string {s}", "files.strings")
+    for rx in ioc.string_res:
+        rules.append(("M3.4", "high", rx, lambda m: f"payload string {m.group(0)[:40]}"))
+    for rx in ioc.file_name_res:
+        add("M3.1", "high", rf"(?<![\w-])(?:{_unanchor(rx.pattern)})(?![\w-])", lambda m: f"payload file {m.group(0)}", "files.name_patterns")
+    for p in sorted(ioc.probe_files):
+        add("M2.1", "high", rf"(?i)(?<![\w.-]){re.escape(p)}(?![\w-])", f"probe PR file {p}", "git.probe_files")
+    for rx in ioc.artifact_res:
+        add("M2.7", "high", rf"(?<![\w.-])(?:{_unanchor(rx.pattern)})(?![\w-])", lambda m: f"loot artifact {m.group(0)}", "git.artifact_patterns")
+    if ioc.cache_prefixes:
+        prefixes = "|".join(map(re.escape, ioc.cache_prefixes))
+        add("M2.8", "medium", rf"(?i)\b(?:cache[ _-]?key|restore[ _-]?keys?|key)\s*[:=]\s*[\"'`]?((?:{prefixes})[^\s\"'`|,;]*)",
+            lambda m: f"campaign cache key {m.group(1)[:60]}", "git.cache_key_prefixes")
+    for rx in ioc.fic_name_res:
+        tail = "" if rx.pattern.endswith("$") else r"[\w.-]*"
+        add("M7.4", "high", rf"(?<![\w.-])(?:{_unanchor(rx.pattern)}){tail}", lambda m: f"federated credential {m.group(0)[:60]}",
+            "cloud.entra.fic_name_patterns")
+    return rules
 
 
 def load_affected_csv(path: str | Path) -> dict[str, dict]:

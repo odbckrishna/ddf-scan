@@ -70,6 +70,7 @@ class Settings:
     max_scan_bytes: int = 300_000_000
     max_pushes: int = 5000
     max_prs: int = 3000
+    max_pr_threads: int = 500  # pull requests whose comment threads are read (campaign-looking PRs first, then newest)
     max_branch_stats: int = 400
     max_api_lookups: int = 60
     stale_days: int = 90
@@ -112,6 +113,7 @@ class Settings:
             max_scan_bytes=_env_int("DDF_MAX_SCAN_BYTES", 300_000_000),
             max_pushes=_env_int("DDF_MAX_PUSHES", 5000),
             max_prs=_env_int("DDF_MAX_PRS", 3000),
+            max_pr_threads=_env_int("DDF_MAX_PR_THREADS", 500),
             max_branch_stats=_env_int("DDF_MAX_BRANCH_STATS", 400),
             max_api_lookups=_env_int("DDF_MAX_API_LOOKUPS", 60),
             stale_days=_env_int("DDF_STALE_DAYS", 90),

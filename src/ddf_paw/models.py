@@ -188,6 +188,19 @@ class DeletedBranch:
 
 
 @dataclass
+class PrComment:
+    """One comment of a pull-request thread (kept in memory for the checks, never written to a report)."""
+
+    thread_id: int
+    comment_id: int
+    author: str | None
+    when: datetime | None
+    text: str
+    kind: str = "text"  # text | system | codeChange
+    path: str | None = None  # file the thread is attached to
+
+
+@dataclass
 class Reviewer:
     name: str
     unique: str
@@ -220,6 +233,8 @@ class PullRequest:
     url: str | None = None
     files: list[str] | None = None
     flags: list[str] = field(default_factory=list)
+    description: str = ""
+    comments: list[PrComment] | None = None  # None: the threads were not read
 
     @property
     def approvers(self) -> list[Reviewer]:

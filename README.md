@@ -179,7 +179,8 @@ Covers credential harvesting ("loot") and exfiltration through repositories and 
 | WFX-012 | Pipeline definitions changed on unmerged branches without review |
 | WFX-013 | New identities touching CI/CD or security-sensitive files |
 | WFX-014 | Anti-forensic cleanup: five or more refs deleted by one identity within an hour |
-| WFX-015 | **The "wfx" CI-secret-stealer campaign** (Nov 2026, first seen in GitHub Actions): payload build IDs and strings, C2 endpoints, the campaign Telegram chat, injected step names, `.ci-xxxxxx.sh` payload scripts and loot markers - from the same `iocs.yaml` as [wfx-loot](#wfx-loot-campaign-scanner-for-azure-devops) |
+| WFX-015 | **The "wfx" CI-secret-stealer campaign** (Nov 2026, first seen in GitHub Actions): payload build IDs and strings, C2 endpoints, the campaign Telegram chat, injected step names, `.ci-xxxxxx.sh` payload scripts, the `<!--WFX-BEGIN-->` loot marker, `wfx-loot-<run id>` artifact names, `wfx-` cache keys, `wfx-ci-*` federated credential names, payload files (`.ci-xxxxxx.sh`, `build-audit-xxxxxx.yml`) and the probe PR's `docs/wfx-audit.md` - from the same `iocs.yaml` as [wfx-loot](#wfx-loot-campaign-scanner-for-azure-devops) |
+| WFX-016 | **The campaign's git footprint**: branch names `wfx-docs`, `chore/xxxxxxxx` and `ci-check-nnnn` (live, deleted, in the push log or as PR source branches); the probe PR (title `docs: dependency audit notes`, its description or `docs/wfx-audit.md`); campaign indicators in PR descriptions and **comment threads**; the exact commit subjects (`ci: refresh build cache`, `chore: add ci helper`, `chore: add dependency audit workflow`, and `ci: restore` / `ci: cleanup` from 24 Oct 2026) with the payload → revert "sandwich" |
 
 Findings are mapped to MITRE ATT&CK techniques and OWASP CI/CD risks (CICD-SEC-4, CICD-SEC-6).
 
@@ -239,7 +240,7 @@ Missing user permissions do not break the scan: affected items are reported as "
 **What it checks (nine modules)**
 
 1. Affected repositories (seed list, campaign accounts, `affected_repos.csv`, repositories imported or mirrored from an affected GitHub repository, forks, dependents through pipeline `resources.repositories`, submodules and manifests).
-2. Git and Azure DevOps IOCs (probe PRs by title, body or their `docs/wfx-audit.md` file and blob; campaign branches; campaign commit subjects from 24 Oct; sandwich commits; deleted runs, run-number gaps left by purged runs and stealer output in run logs; `build-audit-*` and `Dependency Audit xxxx` pipelines; forged and `wfx` statuses; `wfx-loot-<id>` artifacts; `wfx-` cache keys; run summaries).
+2. Git and Azure DevOps IOCs (probe PRs by title, body or their `docs/wfx-audit.md` file and blob; campaign branches; campaign commit subjects from 24 Oct; sandwich commits; campaign indicators in PR descriptions and comment threads (M2.11: loot marker, C2, Telegram, payload files, `wfx-loot-<id>` artifacts, `wfx-ci-*` credentials); deleted runs, run-number gaps left by purged runs and stealer output in run logs; `build-audit-*` and `Dependency Audit xxxx` pipelines; forged and `wfx` statuses; `wfx-loot-<id>` artifacts; `wfx-` cache keys; run summaries).
 3. File IOCs (payload names, hashes, build IDs, strings such as `WF_TG_BOTS`, `WF_EXFIL_*` and `.wfx-$$`, `convertToJson(variables)` / `toJSON(secrets)`, `System.AccessToken` and runtime tokens, `addSpnToEnvironment`, lifecycle hooks and npm scripts running `.ci-*.sh`, `Agent.Worker` memory reads, injected steps such as `Restore cache xxxx`).
 4. Network (C2 endpoints including the precursor and GhostAction-era servers, raw-IP:8080/8081 and `/exfil` uploads, agent egress).
 5. Telegram exfiltration paths, detected only and never contacted (chat IDs, Bot API calls, bot tokens with the campaign's bot IDs flagged critical, multipart uploads, agent egress).
@@ -262,7 +263,7 @@ Missing user permissions do not break the scan: affected items are reported as "
 
 **Scale and resume.** Repositories are scanned in parallel (`--workers 4`). Azure DevOps throttling (`Retry-After`) pauses the scan, up to `--max-wait` seconds. If the scan has to stop, finished repositories are kept in `wfx-loot.state.json`, and `--resume` continues from there.
 
-**Updating IOCs.** IOCs live in [`src/wfx_loot/iocs.yaml`](src/wfx_loot/iocs.yaml), with network indicators stored defanged. Sources: Endor Labs and StepSecurity's "Affected repositories and searches" (IOC set 2026.12.03-1). You can merge additions without editing it: `--iocs my-update.yaml` unions lists and overrides scalars. DDF-Paw's WFX-015 check reads the same file.
+**Updating IOCs.** IOCs live in [`src/wfx_loot/iocs.yaml`](src/wfx_loot/iocs.yaml), with network indicators stored defanged. Sources: Endor Labs and StepSecurity's "Affected repositories and searches" (IOC set 2026.12.03-1). You can merge additions without editing it: `--iocs my-update.yaml` unions lists and overrides scalars. DDF-Paw's WFX-015 and WFX-016 checks read the same file.
 
 **Azure Pipelines.** Inside a pipeline (`TF_BUILD=True`, or `--azure-pipelines`) wfx-loot also writes `##vso[task.logissue]` errors and warnings, uploads a markdown run summary and sets the output variable `wfxLootVerdict`.
 
@@ -303,6 +304,7 @@ The output folder must be writable by uid 10001.
 | `DDF_STALE_DAYS` | `90` | Stale-branch threshold |
 | `DDF_BRANCH_PREFIXES` | `feature/,bugfix/,hotfix/,release/,users/,...` | Naming convention |
 | `DDF_MAX_COMMITS` / `DDF_MAX_PUSHES` / `DDF_MAX_PRS` | `20000` / `5000` / `3000` | History budgets (gaps are reported in the UI) |
+| `DDF_MAX_PR_THREADS` | `500` | Pull requests whose comment threads are read (campaign-looking PRs first, then the newest); `0` turns comment reading off |
 | `DDF_MAX_BLOB_BYTES` / `DDF_MAX_SCAN_BYTES` | `1 MB` / `300 MB` | Content-scan budgets |
 | `DDF_WORKERS` | `2` | Concurrent scans |
 | `DDF_KEEP_CLONES` | `0` | Keep mirrors after the scan (for forensics) |

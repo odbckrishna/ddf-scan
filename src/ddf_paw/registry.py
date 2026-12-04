@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from ddf_paw.models import Finding, Severity, Snapshot, Status
+from ddf_paw.models import Finding, PullRequest, Severity, Snapshot, Status
 
 
 @dataclass
@@ -68,6 +68,8 @@ class ThreatPack:
 CHECKS: dict[str, CheckSpec] = {}
 CONTENT_RULES: list[ContentRule] = []
 THREAT_PACKS: dict[str, ThreatPack] = {}
+# Pull requests a threat pack wants read first when comment threads are budgeted (DDF_MAX_PR_THREADS).
+PR_INTEREST: list[Callable[[PullRequest], bool]] = []
 _order = [0]
 
 
@@ -95,6 +97,11 @@ def check(
 def content_rule(rule: ContentRule) -> ContentRule:
     CONTENT_RULES.append(rule)
     return rule
+
+
+def pr_interest(fn: Callable[[PullRequest], bool]) -> Callable[[PullRequest], bool]:
+    PR_INTEREST.append(fn)
+    return fn
 
 
 def threat_pack(pack: ThreatPack) -> ThreatPack:

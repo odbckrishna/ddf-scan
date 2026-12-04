@@ -12,6 +12,7 @@ import logging
 import posixpath
 import re
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
@@ -26,6 +27,7 @@ from ddf_paw.models import (
     Branch,
     DeletedBranch,
     Policy,
+    PrComment,
     PullRequest,
     RefUpdate,
     Reviewer,
@@ -33,7 +35,7 @@ from ddf_paw.models import (
     Snapshot,
 )
 from ddf_paw.pathclass import branch_kind, is_security_sensitive
-from ddf_paw.registry import CONTENT_RULES
+from ddf_paw.registry import CONTENT_RULES, PR_INTEREST
 from ddf_paw.repo_url import RepoRef
 
 log = logging.getLogger(__name__)
@@ -74,6 +76,28 @@ _MERGE_BRANCH = [
     re.compile(r"^Merge remote-tracking branch '(?:origin/)?([^']+)'"),
     re.compile(r"^Merge pull request #\d+ from [^/\s]+/(\S+)"),
 ]
+
+
+def _comments(threads: list[dict]) -> list[PrComment]:
+    out: list[PrComment] = []
+    for t in threads:
+        if not isinstance(t, dict) or t.get("isDeleted"):
+            continue
+        path = ((t.get("threadContext") or {}).get("filePath") or "").lstrip("/") or None
+        for c in t.get("comments") or []:
+            text = (c.get("content") or "") if isinstance(c, dict) else ""
+            if not text or c.get("isDeleted"):
+                continue
+            out.append(PrComment(
+                thread_id=int(t.get("id") or 0),
+                comment_id=int(c.get("id") or 0),
+                author=_identity(c.get("author"))[0],
+                when=parse_dt(c.get("publishedDate") or c.get("lastUpdatedDate")),
+                text=text[:50_000],
+                kind=str(c.get("commentType") or "text"),
+                path=path,
+            ))
+    return out
 
 
 class Collector:
@@ -231,12 +255,16 @@ class Collector:
 
         steps = [
             ("refs", 0.15, "Reading branch creators", self._azure_refs),
-            ("prs", 0.35, "Reading every pull request", self._azure_prs),
+            ("prs", 0.3, "Reading every pull request", self._azure_prs),
+            ("pr_threads", 0.45, "Reading pull request comments", self._azure_threads),
             ("pushes", 0.6, "Reading the push log (branch creations, deletions, force pushes)", self._azure_pushes),
             ("policies", 0.8, "Reading branch policies", self._azure_policies),
             ("audit", 0.9, "Reading the audit log", self._azure_audit),
         ]
         for cap, frac, msg, fn in steps:
+            if cap == "pr_threads" and ("prs" not in snap.capabilities or not hasattr(client, "pull_request_threads")
+                                        or s.max_pr_threads <= 0):
+                continue
             self.progress("api", frac, msg)
             try:
                 fn(client)
@@ -245,7 +273,8 @@ class Collector:
                 if cap == "audit":
                     snap.gaps.append("Audit log not available (needs the 'Read audit log' scope on Azure DevOps Services).")
                 else:
-                    snap.gaps.append(f"Could not read {cap} from Azure DevOps: {exc}")
+                    what = {"prs": "pull requests", "pr_threads": "pull request comments"}.get(cap, cap)
+                    snap.gaps.append(f"Could not read {what} from Azure DevOps: {exc}")
         self.progress("api", 1.0, "Azure DevOps data collected")
 
     def _azure_refs(self, client: AzureDevOpsClient) -> None:
@@ -286,6 +315,7 @@ class Collector:
         return PullRequest(
             id=pr_id,
             title=raw.get("title") or "",
+            description=(raw.get("description") or "")[:20_000],
             status=(raw.get("status") or "").lower(),
             author=author,
             author_unique=author_unique,
@@ -314,6 +344,39 @@ class Collector:
             closed_by=_identity(raw.get("closedBy"))[0],
             url=f"{self.ref.url}/pullrequest/{pr_id}",
         )
+
+    def _azure_threads(self, client: AzureDevOpsClient) -> None:
+        """Comment threads of the pull requests (campaign-looking ones first, then the newest), read in parallel."""
+        prs = self.snap.pull_requests
+        budget = max(0, self.settings.max_pr_threads)
+        if not prs or not budget:
+            return
+
+        def interest(pr: PullRequest) -> bool:
+            return any(fn(pr) for fn in PR_INTEREST)
+
+        order = sorted(prs, key=lambda p: (not interest(p), -(p.created.timestamp() if p.created else 0), -p.id))[:budget]
+
+        def fetch(pr: PullRequest) -> tuple[PullRequest, list[dict] | None, AzureApiError | None]:
+            try:
+                return pr, client.pull_request_threads(pr.id), None
+            except AzureApiError as exc:
+                return pr, None, exc
+
+        errors: list[AzureApiError] = []
+        with ThreadPoolExecutor(max_workers=min(8, len(order))) as pool:
+            for pr, threads, exc in pool.map(fetch, order):
+                if exc is not None:
+                    errors.append(exc)
+                    continue
+                pr.comments = _comments(threads or [])
+        if errors and len(errors) == len(order):
+            raise errors[0]
+        if errors:
+            self.snap.gaps.append(f"Comments of {len(errors)} pull request(s) could not be read: {errors[0]}")
+        if len(prs) > len(order):
+            self.snap.gaps.append(f"Comments were read for {len(order):,} of {len(prs):,} pull requests (DDF_MAX_PR_THREADS); "
+                                  "pull requests that look like campaign activity were read first.")
 
     def _azure_pushes(self, client: AzureDevOpsClient) -> None:
         w = self.window

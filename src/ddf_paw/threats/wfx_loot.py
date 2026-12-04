@@ -16,10 +16,13 @@ import re
 from collections import defaultdict
 from datetime import timedelta
 
+from wfx_loot.iocs import _unanchor, load_iocs
+from wfx_loot.mask import safe_evidence
+
 from ddf_paw.checks.common import fmt_dt, outcome_from_hits, plural, short
-from ddf_paw.models import Finding, Severity, Snapshot
+from ddf_paw.models import SEVERITY_ORDER, Commit, Finding, PullRequest, Severity, Snapshot
 from ddf_paw.pathclass import LOCKFILE_GLOBS, PIPELINE_GLOBS, SCRIPT_GLOBS, is_pipeline, is_security_sensitive, matches
-from ddf_paw.registry import ContentRule, Outcome, ThreatPack, check, content_rule, threat_pack
+from ddf_paw.registry import ContentRule, Outcome, ThreatPack, check, content_rule, pr_interest, threat_pack
 
 PACK = "wfx_loot"
 CAT = "Threat: WFX Loot"
@@ -200,10 +203,11 @@ _WFX_REC = ("Treat every pipeline that ran this code as compromised: remove the 
 _WFX_EXCLUDE = _NOT_DATA + ("*iocs.yaml", "*iocs.yml", "*.ioc", "*.ioc.*")
 
 
-def _campaign_rules():
-    from wfx_loot.iocs import load_iocs
+_IOC = load_iocs()
 
-    iocs = load_iocs()
+
+def _campaign_rules():
+    iocs = _IOC
 
     def alt(values) -> str:
         return "|".join(re.escape(str(v)) for v in values)
@@ -233,6 +237,21 @@ def _campaign_rules():
     rule("ci-script", "Runs a .ci-xxxxxx.sh payload script", r"(?<![\w./-])\.ci-[a-z0-9]{6}\.sh\b", Severity.HIGH)
     if iocs.summary_markers:
         rule("summary", "wfx loot summary marker", alt(iocs.summary_markers), Severity.HIGH)
+    if iocs.artifact_res:
+        # The concrete name (wfx-loot-4821) or the pipeline expression that produces it.
+        run_id = (r"\$\((?:Build\.BuildId|Build\.BuildNumber|System\.JobId)\)|\$\{\{\s*github\.run_id\s*\}\}|"
+                  r"\$\{?(?:BUILD_BUILDID|GITHUB_RUN_ID)\}?")
+        names = "|".join(f"(?:{_unanchor(rx.pattern)})" for rx in iocs.artifact_res)
+        rule("artifact", "wfx exfiltration artifact name (wfx-loot-<run id>)",
+             rf"(?<![\w.-])(?:{names}|wfx-loot-(?:{run_id}))(?![\w-])", Severity.HIGH, mitre=("T1567", "T1074"))
+    if iocs.cache_prefixes:
+        rule("cache-key", "wfx exfiltration cache key",
+             rf"(?im)^\s*(?:-\s*)?(?:key|restoreKeys|restore-keys)\s*:[^\n]*?(?<![\w-])[\"']?(?:{alt(iocs.cache_prefixes)})",
+             Severity.HIGH, include=PIPELINE_GLOBS + ("*.github/workflows/*",), mitre=("T1074", "T1567"))
+    if iocs.fic_name_res:
+        names = "|".join(f"(?:{_unanchor(rx.pattern)})" for rx in iocs.fic_name_res)
+        rule("fic", "wfx persistence: federated identity credential name (wfx-ci-*)", rf"(?<![\w.-])(?:{names})[\w.-]*",
+             Severity.HIGH, mitre=("T1098.001",))
     return iocs.file_name_res
 
 
@@ -244,8 +263,9 @@ _WFX_NAMES = _campaign_rules()
     "'wfx' CI secret-stealer campaign",
     CAT,
     description="Indicators of the wfx CI-secret-stealer campaign (Nov 2026): payload build IDs and strings, C2 endpoints, the campaign "
-                "Telegram chat, injected step names, .ci-xxxxxx.sh payload scripts, loot summary markers and payload file names - on any branch, "
-                "including deleted files.",
+                "Telegram chat, injected step names, .ci-xxxxxx.sh payload scripts, the <!--WFX-BEGIN--> loot summary marker, wfx-loot-<run id> "
+                "artifact names, wfx- cache keys, wfx-ci-* federated credential names, payload file names (.ci-xxxxxx.sh, "
+                ".github/workflows/build-audit-xxxxxx.yml) and the probe PR's docs/wfx-audit.md - on any branch, including deleted files.",
     recommendation=_WFX_REC,
     severity=Severity.CRITICAL,
     threat=PACK,
@@ -253,29 +273,309 @@ _WFX_NAMES = _campaign_rules()
 def wfx_campaign(snap: Snapshot, ctx) -> Outcome:
     out = outcome_from_hits(snap, "WFX-015", CAT, _WFX_REC, noun="campaign indicator")
     files: dict[str, Finding] = {}
+    probes = 0
     for sha in reversed(snap.commit_order):
         c = snap.commits[sha]
         for fc in c.files:
-            if fc.status != "A" or fc.path in files or not any(rx.search(fc.path) for rx in _WFX_NAMES):
+            if fc.status != "A" or fc.path in files:
                 continue
+            payload = _payload_name(fc.path)
+            probe = not payload and (fc.path.lower().lstrip("/") in _IOC.probe_files or fc.new_blob.lower() in _IOC.probe_blobs)
+            if not (payload or probe):
+                continue
+            probes += probe
             files[fc.path] = Finding(
                 check_id="WFX-015",
-                title=f"wfx payload file: {fc.path.rsplit('/', 1)[-1]}",
-                severity=Severity.CRITICAL,
+                title=f"wfx {'probe' if probe else 'payload'} file: {fc.path.rsplit('/', 1)[-1] if payload else fc.path}",
+                severity=Severity.HIGH if probe else Severity.CRITICAL,
                 category=CAT,
-                description=f"{fc.path} was added by {c.author} in {short(c.sha)} on {fmt_dt(c.author_time)}.",
+                description=f"{fc.path} was added by {c.author} in {short(c.sha)} on {fmt_dt(c.author_time)}."
+                + (" The campaign's probe pull request adds this file (branch wfx-docs) to test whether pull requests run pipelines; "
+                   "the account that pushed it is compromised even if no pipeline ran the payload." if probe else ""),
                 location=fc.path,
                 actor=c.author,
                 when=c.author_time,
                 evidence={"commit": c.sha, "still_present": fc.path in ctx.default_paths},
                 recommendation=_WFX_REC,
                 threat=PACK,
-                mitre=["T1195.002", "T1552"],
+                mitre=["T1195.002", "T1078"] if probe else ["T1195.002", "T1552"],
             )
     if not files:
         return out
     findings = list(out.findings) + list(files.values())
-    return Outcome(findings=findings, summary=f"{plural(len(findings), 'campaign indicator')} found, including {plural(len(files), 'payload file')}.")
+    kinds = [plural(len(files) - probes, "payload file")] if len(files) > probes else []
+    kinds += [plural(probes, "probe file")] if probes else []
+    return Outcome(findings=findings, summary=f"{plural(len(findings), 'campaign indicator')} found, including {' and '.join(kinds)}.")
+
+
+def _payload_name(path: str) -> bool:
+    return any(rx.search(path) for rx in _WFX_NAMES)
+
+
+# =============================================================== WFX-016 the campaign's git footprint
+
+_GIT_REC = ("Treat the accounts behind this activity as compromised: revoke their PATs and sessions, check which pipeline runs these "
+            "branches, pull requests and commits triggered, rotate every secret those pipelines could read, and run "
+            "`uv run wfx-loot scan --repo <org>/<project>/<repo>` for the full campaign checklist.")
+# 'chore/refactor': an ordinary word where the campaign uses a random 8-character suffix.
+_ORDINARY_CHORE = re.compile(r"chore/[a-z]{8}")
+_MAX_COMMENT_FINDINGS = 10  # per pull request
+
+
+def _rank(sev: Severity) -> int:
+    return SEVERITY_ORDER.index(sev)
+
+
+def _note(key: str) -> str:
+    note = _IOC.git_notes.get(key)
+    return f" ({note})" if note else ""
+
+
+@pr_interest
+def _campaign_pr(pr: PullRequest) -> bool:
+    """Read the comments of these pull requests first."""
+    return bool(_IOC.probe_pr_reason({"title": pr.title, "description": pr.description}) or _IOC.branch_match(pr.source))
+
+
+def _excerpt(text: str, start: int, end: int) -> str:
+    """Masked, defanged context up to the end of the indicator: what follows a loot marker may be loot."""
+    return safe_evidence(text[max(0, start - 120): end], 200).replace("##vso[", "#​#vso[")
+
+
+def _branch_findings(snap: Snapshot) -> list[Finding]:
+    seen: dict[str, dict] = {}
+
+    def note(name: str, source: str, when, actor: str | None, sha: str | None = None, pr: int | None = None) -> None:
+        name = (name or "").removeprefix("refs/heads/")
+        pattern = _IOC.branch_match(name)
+        if not pattern:
+            return
+        e = seen.setdefault(name, {"pattern": pattern, "sources": [], "first": None, "last": None, "actors": [], "sha": None, "prs": []})
+        if source not in e["sources"]:
+            e["sources"].append(source)
+        if when is not None:
+            e["first"] = min(e["first"] or when, when)
+            e["last"] = max(e["last"] or when, when)
+        if actor and actor not in e["actors"]:
+            e["actors"].append(actor)
+        e["sha"] = e["sha"] or (sha if sha and sha.strip("0") else None)
+        if pr is not None and pr not in e["prs"]:
+            e["prs"].append(pr)
+
+    for b in snap.branches:
+        note(b.name, "live branch", b.created_at or b.last_commit_time, b.creator or b.last_author, b.sha)
+    for d in snap.deleted_branches:
+        note(d.name, "deleted branch", d.created_at, d.created_by, d.last_sha)
+        note(d.name, "deleted branch", d.deleted_at, d.deleted_by)
+    for u in snap.ref_updates:
+        if u.ref.startswith("refs/heads/"):
+            note(u.ref, f"push log ({u.kind})", u.time, u.actor, u.old if u.kind == "delete" else u.new)
+    for pr in snap.pull_requests:
+        if pr.source.startswith("refs/heads/"):
+            note(pr.source, "pull request source", pr.created, pr.author, pr.source_commit, pr.id)
+
+    out = []
+    for name, e in sorted(seen.items()):
+        ordinary = bool(_ORDINARY_CHORE.fullmatch(name))
+        prs = ", ".join(f"!{n}" for n in e["prs"][:8])
+        when = (f" First seen {fmt_dt(e['first'])}, last {fmt_dt(e['last'])}." if e["first"] and e["first"] != e["last"]
+                else f" Seen {fmt_dt(e['first'])}." if e["first"] else "")
+        out.append(Finding(
+            check_id="WFX-016",
+            title=f"Campaign branch '{name}'{_note(e['pattern'])}",
+            severity=Severity.MEDIUM if ordinary else Severity.HIGH,
+            category=CAT,
+            description=f"'{name}' matches the wfx campaign branch pattern {e['pattern']}; seen as {', '.join(e['sources'])}"
+            + (f" (pull requests {prs})" if prs else "") + "." + when
+            + (" The suffix is an ordinary word where the campaign uses random characters: confirm before acting." if ordinary else ""),
+            location=f"refs/heads/{name}",
+            actor=", ".join(e["actors"][:3]) or None,
+            when=e["last"],
+            evidence={"pattern": e["pattern"], "seen_as": ", ".join(e["sources"]), "pull_requests": e["prs"][:20] or None,
+                      "commit": e["sha"]},
+            recommendation=_GIT_REC,
+            threat=PACK,
+            mitre=["T1195.002", "T1078"],
+        ))
+    return out
+
+
+def _text_finding(pr: PullRequest, text: str, where: str, actor: str | None, when, location: str) -> Finding | None:
+    hits = _IOC.text_indicators(text)
+    if not hits:
+        return None
+    sev = max((Severity(h.severity) for h in hits), key=_rank)
+    labels = [h.label for h in hits]
+    return Finding(
+        check_id="WFX-016",
+        title=f"PR !{pr.id} {where}: {labels[0]}" + (f" (+{len(labels) - 1} more)" if len(labels) > 1 else ""),
+        severity=sev,
+        category=CAT,
+        description=f"The {where} of pull request !{pr.id} '{short_text(pr.title)}' by {actor or 'unknown'} ({fmt_dt(when)}) "
+        f"contains wfx campaign indicators: {'; '.join(labels[:8])}.",
+        location=location,
+        actor=actor,
+        when=when,
+        evidence={"indicators": labels, "excerpt": _excerpt(text, hits[0].start, hits[0].end), "pull_request": pr.id},
+        recommendation=_GIT_REC,
+        threat=PACK,
+        mitre=["T1195.002", "T1567"],
+    )
+
+
+def short_text(value: str, limit: int = 70) -> str:
+    value = " ".join((value or "").split())
+    return value if len(value) <= limit else value[: limit - 1] + "…"
+
+
+def _pr_findings(snap: Snapshot) -> list[Finding]:
+    out = []
+    for pr in snap.pull_requests:
+        location = pr.url or f"pull request !{pr.id}"
+        src = pr.source.removeprefix("refs/heads/") or "?"
+        reason = _IOC.probe_pr_reason({"title": pr.title, "description": pr.description})
+        probe_file = next((f for f in pr.files or [] if f.lower().lstrip("/") in _IOC.probe_files), None)
+        if reason or probe_file:
+            reason = reason or f"file {probe_file}"
+            out.append(Finding(
+                check_id="WFX-016",
+                title=f"Probe pull request !{pr.id}: '{short_text(pr.title)}'",
+                severity=Severity.HIGH,
+                category=CAT,
+                description=f"Campaign probe pull request ({reason}), opened by {pr.author or 'unknown'} from '{src}' on {fmt_dt(pr.created)}, "
+                f"status {pr.status or 'unknown'}. The probe checks whether pull requests from this account run pipelines; the account "
+                "that opened it is compromised even if no pipeline ran the payload.",
+                location=location,
+                actor=pr.author,
+                when=pr.created,
+                evidence={"pull_request": pr.id, "status": pr.status, "source_branch": src, "match": reason},
+                recommendation=_GIT_REC,
+                threat=PACK,
+                mitre=["T1195.002", "T1078"],
+            ))
+        f = _text_finding(pr, f"{pr.title}\n{pr.description}", "description", pr.author, pr.created, location)
+        if f:
+            out.append(f)
+        n = 0
+        for c in pr.comments or []:
+            if n >= _MAX_COMMENT_FINDINGS:
+                break
+            where = f"comment on {c.path}" if c.path else "comment"
+            loc = f"{pr.url}?discussionId={c.thread_id}" if pr.url else f"pull request !{pr.id}, thread {c.thread_id}"
+            f = _text_finding(pr, c.text, where, c.author, c.when or pr.created, loc)
+            if f:
+                out.append(f)
+                n += 1
+    return out
+
+
+def _undoes(p: Commit, c: Commit) -> bool:
+    """c restores exactly what p changed (every path c touches was changed by p, blob for blob)."""
+    if not p.files or not c.files:
+        return False
+    before = {f.path: (f.old_blob, f.new_blob) for f in p.files}
+    for f in c.files:
+        if f.path not in before or (f.old_blob, f.new_blob) != before[f.path][::-1]:
+            return False
+    return True
+
+
+def _commit_findings(snap: Snapshot) -> list[Finding]:
+    out = []
+    start = _IOC.campaign_start - timedelta(days=1)
+    reported: set[str] = set()
+    # The sandwich: a payload commit and, within seconds, a 'ci: restore' / 'ci: cleanup' commit that undoes it.
+    for sha in snap.commit_order:
+        c = snap.commits[sha]
+        if _IOC.commit_subject(c.subject) != "revert" or len(c.parents) != 1 or not snap.in_window(c):
+            continue
+        p = snap.commits.get(c.parents[0])
+        if p is None or p.is_merge:
+            continue
+        seconds = int((c.commit_time - p.commit_time).total_seconds())
+        if not 0 <= seconds <= _IOC.sandwich_window or not _undoes(p, c):
+            continue
+        paths = sorted({f.path for f in p.files})
+        risky = any(_payload_name(x) or is_pipeline(x) or is_security_sensitive(x) for x in paths)
+        out.append(Finding(
+            check_id="WFX-016",
+            title=f"Sandwich commit: '{short_text(p.subject, 50)}' undone by '{c.subject.strip()}' {seconds} s later",
+            severity=Severity.CRITICAL if risky else Severity.HIGH,
+            category=CAT,
+            description=f"{p.author} committed {short(p.sha)} on {fmt_dt(p.commit_time)} changing {', '.join(paths[:6])}; "
+            f"{short(c.sha)} '{c.subject.strip()}'{_note(c.subject.strip())} restored the previous content {seconds} s later. Pushing the "
+            "payload commit runs the pipeline; the revert then hides it from the tree.",
+            location=f"commit {p.sha}",
+            actor=p.author,
+            when=p.commit_time,
+            evidence={"payload_commit": p.sha, "revert_commit": c.sha, "seconds": seconds, "files": ", ".join(paths[:15])},
+            recommendation=_GIT_REC,
+            threat=PACK,
+            mitre=["T1195.002", "T1070"],
+        ))
+        reported |= {p.sha, c.sha}
+
+    for sha in snap.commit_order:
+        c = snap.commits[sha]
+        kind = _IOC.commit_subject(c.subject)
+        if not kind or sha in reported or not snap.in_window(c):
+            continue
+        subject = c.subject.strip()
+        in_campaign = c.commit_time >= start or c.author_time >= start
+        paths = [f.path for f in c.files]
+        payload = [x for x in paths if _payload_name(x)]
+        risky = [x for x in paths if is_pipeline(x) or is_security_sensitive(x)]
+        if kind == "payload":
+            sev = Severity.CRITICAL if payload else Severity.HIGH if (in_campaign or risky) else Severity.MEDIUM
+        elif not in_campaign:
+            continue  # 'ci: restore' / 'ci: cleanup' are ordinary messages before the campaign
+        else:
+            sev = Severity.HIGH if payload else Severity.MEDIUM if risky else Severity.LOW
+        what = "payload" if kind == "payload" else "clean-up"
+        out.append(Finding(
+            check_id="WFX-016",
+            title=f"Campaign commit message '{subject}'{_note(subject)}",
+            severity=sev,
+            category=CAT,
+            description=f"{c.author} committed {short(c.sha)} on {fmt_dt(c.commit_time)} with the exact wfx {what} subject '{subject}'; "
+            f"it changes {', '.join(paths[:6]) or 'no files'}."
+            + ("" if in_campaign else " It predates the campaign (24 Oct 2026); commit dates can be forged - review it if it touches CI files."),
+            location=f"commit {c.sha}",
+            actor=c.author,
+            when=c.commit_time,
+            evidence={"commit": c.sha, "payload_files": ", ".join(payload) or None, "ci_files": ", ".join(risky[:10]) or None},
+            recommendation=_GIT_REC,
+            threat=PACK,
+            mitre=["T1195.002"],
+        ))
+    return out
+
+
+@check(
+    "WFX-016",
+    "'wfx' campaign git activity: branches, pull requests, comments, commits",
+    CAT,
+    description="The git and Azure DevOps footprint of the wfx campaign: branch names wfx-docs, chore/xxxxxxxx and ci-check-nnnn (live, deleted, "
+                "in the push log or as pull-request source branches); the probe pull request ('docs: dependency audit notes', its description or "
+                "docs/wfx-audit.md); campaign indicators in pull-request descriptions and comments (loot marker, C2, Telegram, payload files, "
+                "wfx-loot-<run id> artifacts, wfx-ci-* federated credentials); and the campaign's exact commit subjects with the payload -> "
+                "'ci: restore' / 'ci: cleanup' revert sandwich.",
+    recommendation=_GIT_REC,
+    severity=Severity.CRITICAL,
+    threat=PACK,
+)
+def wfx_git_activity(snap: Snapshot, ctx) -> Outcome:
+    branches, prs, commits = _branch_findings(snap), _pr_findings(snap), _commit_findings(snap)
+    findings = branches + prs + commits
+    parts = [plural(len(branches), "campaign branch", "es")] if branches else []
+    parts += [plural(len(prs), "pull request trace")] if prs else []
+    parts += [plural(len(commits), "campaign commit")] if commits else []
+    summary = ("Found " + ", ".join(parts) + ".") if parts else "No campaign branch names, probe pull requests, comment indicators or commit subjects."
+    if not snap.has("prs"):
+        summary += " Pull requests and their comments were not checked (no Azure DevOps API access)."
+    elif not snap.has("pr_threads"):
+        summary += " Pull request comments were not read."
+    return Outcome(findings=findings, summary=summary)
 
 
 # =============================================================== path-based

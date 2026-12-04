@@ -53,10 +53,13 @@ ITEMS: list[Item] = [
     Item("M2.4", 2, "Sandwich commit", "A payload commit reverted within ~60 s by 'ci: restore' / 'ci: cleanup' - checked across all history."),
     Item("M2.5", 2, "Deleted / payload pipeline runs", "Pipeline runs deleted in the window, run-number gaps (purged runs) next to suspicious commits, runs that built a suspicious commit, stealer output in run logs (memscan_files, exfil_no_runtime_vars, ...), and payload pipelines (build-audit-*.yml, 'Dependency Audit xxxx').", needs="api"),
     Item("M2.6", 2, "Fake 'succeeded' statuses", "Statuses with the campaign description 'wfx', or set to succeeded by a build service identity (System.AccessToken), on suspicious commits or probe PRs.", needs="api"),
-    Item("M2.7", 2, "wfx-loot-<id> build artifacts", "Pipeline/build artifacts named wfx-loot-<number>.", needs="api"),
+    Item("M2.7", 2, "wfx-loot-<id> build artifacts", "Pipeline/build artifacts named wfx-loot-<number>, and pipeline or script code that publishes an artifact named wfx-loot-<run id>.", needs="api"),
     Item("M2.8", 2, "wfx- cache keys", "Cache@2 / actions/cache keys starting with wfx- in pipeline definitions (and in run logs with --fetch-logs)."),
     Item("M2.9", 2, "<!--WFX-BEGIN--> run summaries", "Run summaries (##vso[task.uploadsummary]) or run logs containing the WFX loot marker.", needs="api"),
     Item("M2.10", 2, "Known payload commits", "A commit published as a campaign payload commit exists in this repository."),
+    Item("M2.11", 2, "PR descriptions and comments", "Pull request descriptions and comment threads carrying campaign indicators: the <!--WFX-BEGIN--> "
+         "loot marker, C2 endpoints, the campaign Telegram chat or bot, payload build IDs and strings, payload and probe file names, "
+         "wfx-loot-<id> artifacts, wfx- cache keys and wfx-ci-* federated credentials.", needs="api"),
     # Module 3
     Item("M3.1", 3, "Payload file names", ".ci-[a-z0-9]{6}.sh or build-audit-[a-z0-9]{6}.yml in the tree or anywhere in history."),
     Item("M3.2", 3, "Payload SHA-256", "A file whose SHA-256 equals a known payload hash."),
@@ -89,7 +92,7 @@ ITEMS: list[Item] = [
     Item("M7.1", 7, "AWS access keys created", "CreateAccessKey (and other IAM persistence) since the window; IAM keys created on/after the window start.", scope="env", needs="logs"),
     Item("M7.2", 7, "AWS trust-policy backdoors", "UpdateAssumeRolePolicy events; trust policies with Principal {\"AWS\": \"*\"}.", scope="env", needs="logs"),
     Item("M7.3", 7, "AWS role assumption from pipeline OIDC", "AssumeRoleWithWebIdentity by Azure DevOps (or GitHub) OIDC tokens of flagged or foreign projects, and AWS role sessions named wfx-<pid>.", scope="env", needs="logs"),
-    Item("M7.4", 7, "Entra federated credentials wfx-ci-*", "Federated identity credentials named wfx-ci-*, or new pipeline-issuer credentials (vstoken / sc:// subjects).", scope="env", needs="logs"),
+    Item("M7.4", 7, "Entra federated credentials wfx-ci-*", "Federated identity credentials named wfx-ci-*, or new pipeline-issuer credentials (vstoken / sc:// subjects); wfx-ci-* names in repository files (IaC, scripts) and PR comments.", scope="env", needs="logs"),
     Item("M7.5", 7, "Azure CLI refresh-token reuse", "Azure CLI non-interactive sign-ins from unusual / agent / IOC IPs.", scope="env", needs="logs"),
     Item("M7.6", 7, "GCP token minting from pipeline OIDC", "Service-account token minting by Azure DevOps / GitHub OIDC principals of flagged or foreign projects.", scope="env", needs="logs"),
     Item("M7.7", 7, "Vault logins / K8s token reviews from agents", "Vault auth and Kubernetes TokenReview/TokenRequest calls from agent or IOC IPs.", scope="env", needs="logs"),

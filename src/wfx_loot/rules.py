@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from wfx_loot.iocs import IOCs
+from wfx_loot.iocs import IOCs, _unanchor
 from wfx_loot.mask import mask_secret, safe_evidence
 from wfx_loot.models import sev_rank
 
@@ -176,6 +176,12 @@ class ContentScanner:
                                   r"##vso\[task\.setvariable|Write-Host|Write-Output|Invoke-WebRequest|Invoke-RestMethod)")
         prefixes = "|".join(map(re.escape, iocs.cache_prefixes or ["wfx-"]))
         self._cache_key = re.compile(rf"(?im)^\s*(?:-\s*)?(?:key|restoreKeys|restore-keys)\s*:[^\n]*?(?<![\w-])[\"']?((?:{prefixes})[^\s\"'|]*)")
+        # Artifact named wfx-loot-<run id>: the concrete name or the pipeline expression that builds it.
+        run_id = (r"[0-9]+|\$\((?:Build\.BuildId|Build\.BuildNumber|System\.JobId)\)|\$\{\{\s*github\.run_id\s*\}\}|"
+                  r"\$\{?(?:BUILD_BUILDID|GITHUB_RUN_ID)\}?")
+        self._artifact = re.compile(rf"(?<![\w.-])wfx-loot-(?:{run_id})(?![\w-])")
+        fic = "|".join(f"(?:{_unanchor(rx.pattern)})" for rx in iocs.fic_name_res) or r"wfx-ci-"
+        self._fic = re.compile(rf"(?<![\w.-])(?:{fic})[\w.-]*")
         ports = "|".join(str(p) for p in (iocs.generic_ports or [iocs.generic_port]))
         self._raw_ip = re.compile(_RAW_IP_PORT.replace("{port}", f"({ports})"))
         self._exfil = re.compile(rf"(?i)(?:https?://|\$\{{?\w+\}}?|[\w.-]+:\d+|['\"`])[^\s\"'`<>]*{re.escape(iocs.exfil_path)}(?![\w-])")
@@ -287,6 +293,14 @@ class ContentScanner:
             if m:
                 self._emit(hits, "M2.8", _EXEC_ONLY_HIGH, grp, f"Pipeline cache key '{m.group(1)}'", text, m,
                            detail="A Cache@2 / actions/cache key with the campaign prefix: the cache was used to stage loot.")
+        m = self._artifact.search(text)
+        if m:
+            self._emit(hits, "M2.7", {"exec": "high", "code": "high", "other": "medium"}, grp, f"Publishes loot artifact '{m.group(0)}'", text, m,
+                       detail="The campaign uploads the harvested secrets as a pipeline artifact named wfx-loot-<run id>.")
+        m = self._fic.search(text)
+        if m:
+            self._emit(hits, "M7.4", {"exec": "high", "code": "high", "other": "medium"}, grp, f"Federated credential name '{m.group(0)[:60]}'", text, m,
+                       detail="The campaign persists by adding Entra federated identity credentials named wfx-ci-*.")
 
         if not own_name and posixpath.basename(path.lower()) != "package.json":
             m = self._ci_ref.search(text)

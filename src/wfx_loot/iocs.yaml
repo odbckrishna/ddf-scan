@@ -125,6 +125,16 @@ git:
     - "ci: restore"
     - "ci: cleanup"
   revert_messages: ["ci: restore", "ci: cleanup"]
+  # What each branch pattern / commit subject is, shown next to findings.
+  notes:
+    "^wfx-docs$": "probe pull request branch"
+    "^chore/[a-z0-9]{8}$": "throwaway payload branch"
+    "^ci-check-[0-9]{4}$": "attacker branch"
+    "ci: refresh build cache": "workflow injection"
+    "chore: add ci helper": "install-hook variant"
+    "chore: add dependency audit workflow": "throwaway-branch variant"
+    "ci: restore": "attacker revert"
+    "ci: cleanup": "attacker revert"
   sandwich_window_seconds: 90        # payload -> campaign revert ("~60 s"; 30 s tolerance for clock skew)
   quick_revert_window_seconds: 180   # heuristic add -> revert under any message (Module 9)
   artifact_patterns: ["^wfx-loot-[0-9]+$"]

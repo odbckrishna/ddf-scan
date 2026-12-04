@@ -172,6 +172,11 @@ class AzureDevOpsClient(_AzureHttp):
         data, _ = self._get(f"{self.repo_url}/pullrequests/{pr_id}")
         return data
 
+    def pull_request_threads(self, pr_id: int) -> list[dict]:
+        """Comment threads of one pull request (descriptions of votes and pushes are 'system' comments)."""
+        data, _ = self._get(f"{self.repo_url}/pullRequests/{int(pr_id)}/threads")
+        return data.get("value", []) if isinstance(data, dict) else []
+
     def pushes(self, limit: int, since: datetime | None = None, until: datetime | None = None) -> list[dict]:
         params: dict[str, Any] = {"searchCriteria.includeRefUpdates": "true"}
         if since is not None:
