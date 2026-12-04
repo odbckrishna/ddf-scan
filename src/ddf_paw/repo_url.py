@@ -5,7 +5,8 @@ Supports:
                             https://{org}@dev.azure.com/{org}/{project}/_git/{repo}
                             https://{org}.visualstudio.com/[DefaultCollection/]{project}/_git/{repo}
   * Azure DevOps Server     https://{server}/[tfs/]{collection}/{project}/_git/{repo}
-  * Any other HTTPS git remote (GitHub, GitLab, Bitbucket, ...): git-only analysis.
+  * GitHub                  https://github.com/{owner}/{repo}[.git][/tree/...]
+  * Any other HTTPS git remote (GitLab, Bitbucket, ...): git-only analysis.
   * A folder on this machine, when DDF_ALLOW_LOCAL is set: a git repository (every branch and
     its history) or any other folder (one snapshot of its files).
 
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import socket
 from dataclasses import dataclass
 from fnmatch import fnmatch
@@ -36,11 +38,11 @@ class RepoRef:
     url: str
     clone_url: str
     host: str
-    provider: str  # azure | generic | local (a git repository on disk) | folder (plain folder, snapshot)
+    provider: str  # azure | github | generic | local (a git repository on disk) | folder (plain folder, snapshot)
     repository: str
     organization: str | None = None
     project: str | None = None
-    api_base: str | None = None  # collection URL for Azure DevOps
+    api_base: str | None = None  # collection URL for Azure DevOps; REST API root for GitHub
     api_project: str | None = None  # URL-encoded
     api_repo: str | None = None  # URL-encoded
     credentials_stripped: bool = False
@@ -51,6 +53,8 @@ class RepoRef:
     def display_name(self) -> str:
         if self.organization and self.project:
             return f"{self.organization}/{self.project}/{self.repository}"
+        if self.organization and (self.provider == "github" or self.host == GITHUB_HOST):
+            return f"{self.organization}/{self.repository}"
         return self.repository
 
     def to_dict(self) -> dict:
@@ -66,7 +70,25 @@ class RepoRef:
         }
 
 
-_GENERIC_TWO_SEGMENT_HOSTS = {"github.com", "bitbucket.org"}
+_GENERIC_TWO_SEGMENT_HOSTS = {"bitbucket.org"}
+GITHUB_HOST = "github.com"
+GITHUB_API = "https://api.github.com"
+# GitHub account (owner) names: letters, digits and single hyphens, at most 39 characters.
+GITHUB_OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+# GitHub repository names: letters, digits, '.', '-', '_', at most 100 characters.
+GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+
+
+def valid_github_owner(name: str | None) -> bool:
+    return bool(name) and bool(GITHUB_OWNER_RE.match(name))  # type: ignore[arg-type]
+
+
+def valid_github_repo(name: str | None) -> bool:
+    return bool(name) and bool(GITHUB_REPO_RE.match(name)) and name not in {".", ".."}  # type: ignore[operator]
+
+
+def github_url_for(owner: str, repo: str) -> str:
+    return f"https://{GITHUB_HOST}/{owner}/{repo}"
 
 
 def parse_repo_url(raw: str, settings: Settings, check_host: bool = True) -> RepoRef:
@@ -109,6 +131,8 @@ def parse_repo_url(raw: str, settings: Settings, check_host: bool = True) -> Rep
 
     if "_git" in segs:
         ref = _parse_azure(host, netloc, segs)
+    elif host == GITHUB_HOST and port in (None, 443):
+        ref = _parse_github(segs)
     else:
         ref = _parse_generic(host, netloc, segs)
     ref.credentials_stripped = stripped
@@ -276,6 +300,26 @@ def _parse_azure(host: str, netloc: str, segs: list[str]) -> RepoRef:
         api_base=collection,
         api_project=project_enc,
         api_repo=repo_enc,
+    )
+
+
+def _parse_github(segs: list[str]) -> RepoRef:
+    if len(segs) < 2:
+        raise RepoUrlError("Expected https://github.com/{owner}/{repository}.")
+    owner, repo = unquote(segs[0]), unquote(segs[1])
+    if repo.lower().endswith(".git"):
+        repo = repo[:-4]
+    if not valid_github_owner(owner) or not valid_github_repo(repo):
+        raise RepoUrlError("Expected https://github.com/{owner}/{repository} (owner and repository names as GitHub allows them).")
+    url = github_url_for(owner, repo)
+    return RepoRef(
+        url=url,
+        clone_url=f"{url}.git",
+        host=GITHUB_HOST,
+        provider="github",
+        repository=repo,
+        organization=owner,
+        api_base=GITHUB_API,
     )
 
 

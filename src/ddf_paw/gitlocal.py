@@ -433,7 +433,8 @@ def snapshot_folder(folder: Path, dest: Path, env: dict[str, str], timeout: int)
     return repo, notes
 
 
-def clone_mirror(clone_url: str, dest: Path, env: dict[str, str], timeout: int, secrets: list[str]) -> GitRepo:
+def clone_mirror(clone_url: str, dest: Path, env: dict[str, str], timeout: int, secrets: list[str],
+                 auth_hint: str = "Sign in with Microsoft Entra ID (Code: Read) or set DDF_GIT_TOKEN.") -> GitRepo:
     """Fetch every branch and tag into a bare repository.
 
     Only refs/heads/* and refs/tags/* are fetched: hosts such as GitHub also publish
@@ -456,10 +457,7 @@ def clone_mirror(clone_url: str, dest: Path, env: dict[str, str], timeout: int, 
         err = _sanitize(proc.stderr.decode("utf-8", "replace").strip(), secrets)
         lowered = err.lower()
         if "authentication" in lowered or "403" in lowered or "401" in lowered or "could not read username" in lowered:
-            raise GitError(
-                "Clone was refused: authentication required. Sign in with Microsoft Entra ID (Code: Read) or set DDF_GIT_TOKEN. "
-                f"Details: {err[:300]}"
-            )
+            raise GitError(f"Clone was refused: authentication required. {auth_hint} Details: {err[:300]}")
         if "dubious ownership" in lowered:
             raise GitError(
                 "Git refuses to read this repository because another user account owns it. Run DDF-Paw as the folder's "

@@ -434,7 +434,15 @@ textarea.note { width: 100%; min-height: 60px; resize: vertical; padding: 10px 1
 /* ------------------------------------------------------------------ home: Azure DevOps browser */
 .browse { margin: 16px auto 0; max-width: 1040px; padding: 16px; border-radius: 16px; text-align: left; position: relative; z-index: 5; }
 .browse-grid { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) minmax(0, 1.3fr); gap: 12px; }
-@media (max-width: 900px) { .browse-grid { grid-template-columns: 1fr; } }
+.browse-grid.two { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); }
+@media (max-width: 900px) { .browse-grid, .browse-grid.two { grid-template-columns: 1fr; } }
+/* Home-screen platform picker (Azure DevOps / GitHub), above the mode tabs. */
+.platform-pick { width: min(320px, 100%); margin: 24px auto 0; text-align: left; }
+.platform-pick + .mode-tabs { margin-top: 14px; }
+/* "Sign in with GitHub": the one-time device code. */
+.device-code { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 6px 0 18px; }
+.device-code .mono { font-size: 28px; font-weight: 700; letter-spacing: .14em; padding: 8px 16px; border-radius: 10px;
+  background: var(--surface-2); border: 1px solid var(--border-strong); user-select: all; }
 .browse-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
 .browse-sel { display: grid; gap: 6px; min-width: 0; }
 .sel-info { color: var(--text-2); font-size: 12px; }

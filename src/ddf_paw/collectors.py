@@ -4,6 +4,8 @@ Sources:
   * a hardened bare mirror clone (all branches, tags, full history)
   * the Azure DevOps REST API when the repository is on Azure DevOps (refs with creators,
     pull requests, the push log with ref updates, branch policies, audit log)
+  * the GitHub API when the repository is on GitHub (pull requests with reviews and comments,
+    the activity log, branch protection and rulesets, audit log): see collect_github.py
 """
 
 from __future__ import annotations
@@ -18,7 +20,9 @@ from pathlib import Path
 from typing import Callable
 
 from ddf_paw.azure import AzureApiError, AzureDevOpsClient
+from ddf_paw.collect_github import GitHubSteps
 from ddf_paw.config import Settings
+from ddf_paw.github import GitHubApiError
 from ddf_paw.content import scan_content
 from ddf_paw.gitlocal import GitRepo, basic_auth_header, build_env, clone_mirror, snapshot_folder
 from ddf_paw.models import (
@@ -100,7 +104,7 @@ def _comments(threads: list[dict]) -> list[PrComment]:
     return out
 
 
-class Collector:
+class Collector(GitHubSteps):
     def __init__(
         self,
         ref: RepoRef,
@@ -109,12 +113,14 @@ class Collector:
         progress: Progress | None = None,
         azure_client: AzureDevOpsClient | None = None,
         window: ScanWindow | None = None,
+        github_client=None,
     ):
         self.ref = ref
         self.settings = settings
         self.work_dir = work_dir
         self.progress = progress or _noop
         self.azure = azure_client
+        self.github = github_client
         # A plain-folder snapshot has one synthetic commit dated now: a date range means nothing there.
         self.window = window if ref.provider != "folder" else None
         self.snap = Snapshot(repo=ref, window=self.window)
@@ -127,7 +133,10 @@ class Collector:
     def run(self) -> Snapshot:
         self._clone()
         self._git_basics()
-        self._azure_collect()
+        if self.github is not None or (self.azure is None and self.ref.provider == "github"):
+            self._github_collect()
+        else:
+            self._azure_collect()
         self._derive_prs()
         self._derive_ref_updates()
         self._derive_branches()
@@ -143,9 +152,18 @@ class Collector:
         s, ref = self.settings, self.ref
         secrets: list[str] = []
         header = None
-        if ref.provider == "azure" and s.azure_token:
-            header = f"Bearer {s.azure_token}"
-            secrets += [s.azure_token, header]
+        hint = "Set DDF_GIT_TOKEN to a token that can read it."
+        if ref.provider == "azure":
+            hint = "Sign in with Microsoft Entra ID (Code: Read) or set DDF_GIT_TOKEN."
+            if s.azure_token:
+                header = f"Bearer {s.azure_token}"
+                secrets += [s.azure_token, header]
+        elif ref.provider == "github":
+            hint = "Sign in to GitHub (`gh auth login` with `serve --github-cli`, or Sign in with GitHub) with an account that can read it."
+            token = s.github_token or s.git_token
+            if token:
+                header = basic_auth_header("x-access-token", token)
+                secrets += [token, header]
         elif ref.provider == "generic" and s.git_token:
             header = basic_auth_header(s.git_username, s.git_token)
             secrets += [s.git_token, header]
@@ -167,9 +185,9 @@ class Collector:
             self.progress("clone", 0.05, "Reading every branch and tag of the local repository (read-only)")
         else:
             self.progress("clone", 0.05, "Cloning a read-only mirror of every branch and tag")
-        self.git = clone_mirror(ref.clone_url, self.work_dir / "repo.git", env, s.clone_timeout, secrets)
+        self.git = clone_mirror(ref.clone_url, self.work_dir / "repo.git", env, s.clone_timeout, secrets, auth_hint=hint)
         self.snap.capabilities.add("git")
-        if ref.provider == "local" and self.azure is None:  # a folder on disk (the demo has its simulated API)
+        if ref.provider == "local" and self.azure is None and self.github is None:  # a folder on disk (the demo has its simulated API)
             self.snap.gaps.append("Local repository: committed history on every branch was scanned; uncommitted changes in the folder were not.")
         self.progress("clone", 1.0, "Mirror clone complete")
 
@@ -231,6 +249,7 @@ class Collector:
             self._set_default_reachable()
             return
         client = self.azure
+        snap.platform = "azure"
         self.progress("api", 0.02, "Querying Azure DevOps repository metadata")
         try:
             meta = client.repository()
@@ -673,10 +692,11 @@ class Collector:
         snap = self.snap
         if sha in snap.commits:
             return [f.path for f in snap.commits[sha].files]
-        if allow_api and self.azure is not None:
+        client = self.github if self.github is not None else self.azure
+        if allow_api and client is not None:
             try:
-                return self.azure.commit_changes(sha)
-            except AzureApiError:
+                return client.commit_changes(sha)
+            except (AzureApiError, GitHubApiError):
                 return None
         return None
 

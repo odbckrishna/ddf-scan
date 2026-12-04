@@ -20,7 +20,7 @@ _STATUS = {"pass": "PASS", "warn": "WARN", "fail": "FAIL", "na": "N/A "}
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="ddf-paw", description="DDF-Paw - Azure Repos security scanner (local analysis, no LLM calls).")
+    parser = argparse.ArgumentParser(prog="ddf-paw", description="DDF-Paw - Azure Repos and GitHub security scanner (local analysis, no LLM calls).")
     parser.add_argument("--version", action="version", version=f"ddf-paw {__version__}")
     sub = parser.add_subparsers(dest="cmd")
 
@@ -30,6 +30,9 @@ def main(argv: list[str] | None = None) -> int:
     p_serve.add_argument("--azure-cli", action="store_true",
                          help="Use your Azure CLI sign-in (`az login`) for Azure DevOps: single sign-on without a PAT or an "
                               "app registration (DDF_AZURE_CLI=1). Listens on 127.0.0.1 unless --host or DDF_HOST says otherwise.")
+    p_serve.add_argument("--github-cli", action="store_true",
+                         help="Use your GitHub CLI sign-in (`gh auth login`) for GitHub: single sign-on without a PAT or an OAuth app "
+                              "(DDF_GITHUB_CLI=1). Listens on 127.0.0.1 unless --host or DDF_HOST says otherwise.")
     p_serve.add_argument("--allow-local", action="store_true",
                          help="Enable the home screen's 'Local folder' option (DDF_ALLOW_LOCAL=1). Listens on 127.0.0.1 "
                               "unless --host or DDF_HOST says otherwise.")
@@ -39,7 +42,8 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.add_argument("--json", dest="json_out", help="Write the full report to this file.")
     p_scan.add_argument("--fail-on", choices=[s.value for s in SEVERITY_ORDER], default=None,
                         help="Exit with code 2 if any finding is at or above this severity (CI gate).")
-    p_scan.add_argument("--no-login", action="store_true", help="do not open Microsoft sign-in; use public-project access only")
+    p_scan.add_argument("--no-login", action="store_true",
+                        help="do not sign in to Azure DevOps or GitHub; public repositories only (GitHub: no pull request data)")
     p_scan.add_argument("--since", metavar="YYYY-MM-DD",
                         help="Date-range scan (faster): only activity from this date onwards. Default: deep scan of the whole history.")
     p_scan.add_argument("--until", metavar="YYYY-MM-DD", help="End of the date range (default: now). Needs --since.")
@@ -51,6 +55,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_demo.add_argument("--serve", action="store_true",
                         help="Start the web application afterwards, with the demo organization in the browser (DDF_DEMO=1).")
+    p_demo.add_argument("--platform", choices=["azure", "github"], default="azure",
+                        help="Which simulated platform to scan: Azure DevOps (default) or GitHub.")
 
     sub.add_parser("checks", help="List every validation and threat pack.")
 
@@ -64,9 +70,11 @@ def main(argv: list[str] | None = None) -> int:
             settings.allow_local = True
         if getattr(args, "azure_cli", False):
             settings.azure_cli = True
-        personal = getattr(args, "allow_local", False) or getattr(args, "azure_cli", False)
+        if getattr(args, "github_cli", False):
+            settings.github_cli = True
+        personal = getattr(args, "allow_local", False) or getattr(args, "azure_cli", False) or getattr(args, "github_cli", False)
         if personal and host is None and not os.environ.get("DDF_HOST", "").strip():
-            host = "127.0.0.1"  # your folders or your Azure DevOps identity: only this computer can connect
+            host = "127.0.0.1"  # your folders or your Azure DevOps / GitHub identity: only this computer can connect
         return _serve(settings, host, getattr(args, "port", None))
     if args.cmd == "scan":
         settings.allow_local = True  # the command line already runs as the folder's user
@@ -77,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return _scan(settings, args.url, args.json_out, args.fail_on, args.no_login, window)
     if args.cmd == "demo":
-        code = _demo(settings)
+        code = _demo(settings, args.platform)
         if code == 0 and args.serve:
             settings.demo = True
             return _serve(settings, None, None)
@@ -109,6 +117,18 @@ def _serve(settings: Settings, host: str | None, port: int | None) -> int:
                   "Azure DevOps account. Use --host 127.0.0.1 or DDF_BASIC_AUTH.")
     elif not settings.azure_client_id:
         print("  Azure DevOps: not connected (run `az login`, then start with --azure-cli)")
+    if settings.github_cli:
+        from ddf_paw.github_auth import GitHubCliCredential
+
+        status = GitHubCliCredential().status()
+        print(f"  GitHub via GitHub CLI: {('signed in as ' + (status['account'] or 'your account')) if status['signed_in'] else status['error']}")
+        if host not in ("127.0.0.1", "::1", "localhost") and not settings.basic_auth:
+            print("  WARNING: listening on all interfaces without DDF_BASIC_AUTH - anyone who can reach this port acts as your "
+                  "GitHub account. Use --host 127.0.0.1 or DDF_BASIC_AUTH.")
+    elif settings.github_client_id:
+        print("  GitHub: Sign in with GitHub in the browser (DDF_GITHUB_CLIENT_ID)")
+    else:
+        print("  GitHub: not connected (run `gh auth login`, then start with --github-cli)")
     if settings.allow_local:
         roots = ", ".join(str(r) for r in settings.local_roots) or "any folder this account can read"
         print(f"  Local folder scanning: on ({roots})")
@@ -176,6 +196,10 @@ def _scan(settings: Settings, url: str, json_out: str | None, fail_on: str | Non
 
     try:
         ref = parse_repo_url(url, settings)
+        if ref.provider == "github" and not no_login:
+            settings.github_token = _github_token(settings)
+            if settings.github_token is None:
+                return 1
         if ref.provider == "azure":
             token = os.environ.get("SYSTEM_ACCESSTOKEN", "").strip()
             if token:
@@ -214,33 +238,66 @@ def _scan(settings: Settings, url: str, json_out: str | None, fail_on: str | Non
     return 0
 
 
-def _demo(settings: Settings) -> int:
+def _github_token(settings: Settings) -> str | None:
+    """GITHUB_TOKEN / GH_TOKEN (CI), else the GitHub CLI's sign-in, else Sign in with GitHub (device flow) when
+    DDF_GITHUB_CLIENT_ID is set. Prints the reason and returns None when none is available."""
+    from ddf_paw.github_auth import GitHubAuthError, GitHubCliCredential, device_flow_token
+
+    for name in ("GITHUB_TOKEN", "GH_TOKEN"):
+        token = os.environ.get(name, "").strip()
+        if token:
+            return token
+    try:
+        return GitHubCliCredential().token()
+    except GitHubAuthError as exc:
+        cli_error = str(exc)
+    if settings.github_client_id:
+        def announce(code: str, uri: str) -> None:
+            print(f"Sign in with GitHub: open {uri} and enter the code {code}", file=sys.stderr, flush=True)
+
+        try:
+            return device_flow_token(settings.github_client_id, settings.github_scopes, announce)
+        except GitHubAuthError as exc:
+            print(f"GitHub sign-in failed: {exc}", file=sys.stderr)
+            return None
+    print(f"error: {cli_error} (Or set GITHUB_TOKEN, or use --no-login for public repositories without pull request data.)",
+          file=sys.stderr)
+    return None
+
+
+def _demo(settings: Settings, platform: str = "azure") -> int:
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     from ddf_paw.azure import repo_url_for
     from ddf_paw.demo import DEMO_CATALOG, DEMO_ORG, build_demo, cleanup_demo
+    from ddf_paw.repo_url import github_url_for
     from ddf_paw.engine import run_scan
     from ddf_paw.registry import load_all
     from ddf_paw.store import Store
 
     load_all()
     targets = [(e["project"], name) for e in DEMO_CATALOG for name, profile in e["repos"] if profile]
-    print(f"Scanning the fictitious '{DEMO_ORG}' organization: {len(targets)} synthetic repositories ...", file=sys.stderr)
+    where = "GitHub" if platform == "github" else "Azure DevOps"
+    print(f"Scanning the fictitious '{DEMO_ORG}' organization on {where}: {len(targets)} synthetic repositories ...", file=sys.stderr)
     settings.work_dir.mkdir(parents=True, exist_ok=True)
     store = Store(settings.db_path)
     batch_id = uuid.uuid4().hex[:12]
     scan_ids = [uuid.uuid4().hex[:12] for _ in targets]
     for sid, (project, name) in zip(scan_ids, targets):
-        store.create(sid, repo_url_for(DEMO_ORG, project, name), f"{DEMO_ORG}/{project}/{name}", "azure", batch_id=batch_id)
-    store.create_batch(batch_id, f"{DEMO_ORG} - demo portfolio ({len(targets)} repositories)", DEMO_ORG, scan_ids)
+        if platform == "github":
+            store.create(sid, github_url_for(DEMO_ORG, name), f"{DEMO_ORG}/{name}", "github", batch_id=batch_id)
+        else:
+            store.create(sid, repo_url_for(DEMO_ORG, project, name), f"{DEMO_ORG}/{project}/{name}", "azure", batch_id=batch_id)
+    label = " on GitHub" if platform == "github" else ""
+    store.create_batch(batch_id, f"{DEMO_ORG}{label} - demo portfolio ({len(targets)} repositories)", DEMO_ORG, scan_ids)
 
     def one(sid: str, project: str, name: str) -> tuple[str, dict | None, str | None]:
         path = None
         try:
-            ref, client, path = build_demo(settings.work_dir, repo=name, project=project)
-            report = run_scan(ref, settings, azure_client=client, scan_id=sid,
-                              progress=lambda st, p, m: store.progress(sid, st, p, m))
-            report["repo"]["provider"] = "azure"
+            ref, client, path = build_demo(settings.work_dir, repo=name, project=project, platform=platform)
+            api = {"github_client": client} if platform == "github" else {"azure_client": client}
+            report = run_scan(ref, settings, scan_id=sid, progress=lambda st, p, m: store.progress(sid, st, p, m), **api)
+            report["repo"]["provider"] = platform
             report["repo"]["demo"] = True
             store.finish(sid, report)
             return name, report, None

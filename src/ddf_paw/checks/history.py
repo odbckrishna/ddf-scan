@@ -22,7 +22,8 @@ _PR_SUBJECT = re.compile(r"^(Merged PR \d+|Merge pull request #\d+|Merge branch 
     "Direct commits to the default branch",
     CAT_PUSH,
     description="Commits on the default branch's first-parent line that did not arrive through a completed pull request.",
-    recommendation="Add a blocking 'Minimum number of reviewers' policy on the default branch so changes can only land through pull requests.",
+    recommendation="Require pull requests on the default branch so changes can only land through them: a blocking 'Minimum number of "
+                   "reviewers' policy (Azure DevOps) or branch protection / a ruleset requiring a pull request (GitHub).",
     severity=Severity.HIGH,
 )
 def direct_commits(snap: Snapshot, ctx) -> Outcome:
@@ -50,7 +51,7 @@ def direct_commits(snap: Snapshot, ctx) -> Outcome:
         if authoritative:
             if oldest_pr and c.commit_time < oldest_pr:
                 continue  # before the PR history we fetched
-            if c.sha in pr_commits:
+            if c.sha in pr_commits or c.sha in snap.pr_landed:
                 continue
         else:
             if _PR_SUBJECT.match(c.subject):
@@ -89,7 +90,7 @@ def direct_commits(snap: Snapshot, ctx) -> Outcome:
             )
         )
     summary = f"{plural(len(direct), 'commit')} reached {snap.default_branch} without a pull request"
-    summary += "." if authoritative else " (heuristic - connect the Azure DevOps API for certainty)."
+    summary += "." if authoritative else f" (heuristic - connect the {snap.platform_name} API for certainty)."
     return Outcome(findings=findings, summary=summary, metrics={"direct_commits": len(direct)})
 
 

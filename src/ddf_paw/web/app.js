@@ -8,13 +8,15 @@
   const state = {
     meta: null, scanId: null, scan: null, report: null, byId: {}, tab: "overview",
     azureToken: null, azureRefreshToken: null, azureExpiresAt: 0, azureRefreshPromise: null,
+    // GitHub sign-in (device flow): kept in this tab's memory only, sent only to this server.
+    githubToken: null, githubLogin: null,
     poll: null, open: new Set(), f: {},
     // Reviewer verdicts per scan: vmap[scanId][itemId] = {verdict, note, updated_at}.
     vmap: {},
     // Consolidated (multi-repository) report.
     batchId: null, batch: null, breport: null, btab: "overview", bf: {}, bkeys: {}, bchecks: {}, brepos: {}, bpartial: false, bdirty: false,
-    // Home screen.
-    homeMode: null, browse: null,
+    // Home screen: platform (azure | github), mode, and the Azure DevOps / GitHub browsers.
+    platform: null, homeMode: null, browse: null, ghBrowse: null,
   };
   const vOf = (sid) => state.vmap[sid] || (state.vmap[sid] = {});
 
@@ -143,6 +145,7 @@
     const headers = Object.assign({ "Content-Type": "application/json" }, (opts && opts.headers) || {});
     const token = await azureAccessToken();
     if (token) headers["X-Azure-DevOps-Token"] = token;
+    if (state.githubToken) headers["X-GitHub-Token"] = state.githubToken;
     const res = await fetch(path, Object.assign({}, opts || {}, { headers }));
     let body = null;
     try { body = await res.json(); } catch (_) { /* empty */ }
@@ -270,6 +273,61 @@
     });
   }
 
+  // ------------------------------------------------------------------ GitHub sign-in (OAuth device flow)
+  // The server asks GitHub for a code; the user enters it at github.com/login/device; the server polls GitHub and
+  // hands the token to this tab, which keeps it in memory and sends it with its own requests (like Microsoft sign-in).
+  function clearGitHubAuth() {
+    state.githubToken = null;
+    state.githubLogin = null;
+  }
+
+  async function beginGitHubSignIn() {
+    let flow;
+    try { flow = await api("/api/github/device", { method: "POST" }); } catch (ex) { toast(ex.message, 7000); return; }
+    const drawer = document.getElementById("drawer");
+    let stopped = false;
+    const status = h("div", { class: "muted", role: "status" }, h("span", { class: "spinner", "aria-hidden": "true" }), " Waiting for you to approve the sign-in on GitHub…");
+    const copy = h("button", { type: "button", class: "btn sm", onclick: async () => {
+      try { await navigator.clipboard.writeText(flow.user_code); toast("Code copied."); } catch (_) { toast("Select the code and copy it."); }
+    } }, "Copy code");
+    const stop = () => { stopped = true; closeDrawer(false); };
+    openDrawer(
+      h("div", { class: "drawer-head" },
+        h("div", { style: { flex: 1 } }, h("h3", {}, "Sign in with GitHub")),
+        h("button", { class: "btn ghost icon-only", "aria-label": "Close", onclick: stop }, icon("x"))),
+      h("div", { class: "drawer-body" },
+        h("p", {}, "1. Open GitHub's device sign-in page:"),
+        h("p", {}, h("a", { class: "btn primary", href: flow.verification_uri, target: "_blank", rel: "noopener noreferrer" },
+          "Open ", flow.verification_uri.replace(/^https:\/\//, ""), " ", icon("external"))),
+        h("p", {}, "2. Enter this code and approve the sign-in. Organizations with SAML single sign-on ask you to authorize it for them too."),
+        h("div", { class: "device-code" }, h("span", { class: "mono" }, flow.user_code), copy),
+        status,
+        h("p", { class: "faint" }, "The token stays in this browser tab's memory and goes only to this DDF-Paw server, which uses it to read GitHub (read-only). Reloading the page signs you out."),
+      ),
+    );
+    const deadline = Date.now() + flow.expires_in * 1000;
+    let wait = (flow.interval || 5) * 1000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (stopped || !drawer.classList.contains("open")) return;
+      let res;
+      try { res = await api("/api/github/device/" + encodeURIComponent(flow.handle), { method: "POST" }); }
+      catch (ex) { put(status, icon("alert"), " ", ex.message); return; }
+      if (res.status === "done") {
+        state.githubToken = res.access_token;
+        state.githubLogin = res.login || null;
+        closeDrawer(false);
+        toast("Signed in to GitHub" + (res.login ? " as " + res.login : "") + ".");
+        await reloadMeta();
+        return;
+      }
+      if (res.status === "pending") { wait = Math.max(5, res.interval || 5) * 1000; continue; }
+      put(status, icon("alert"), " ", res.detail || "GitHub sign-in failed.");
+      return;
+    }
+    put(status, icon("alert"), " The code expired. Close this panel and sign in again.");
+  }
+
   let toastTimer = null;
   function toast(msg, ms) {
     const t = document.getElementById("toast");
@@ -283,7 +341,7 @@
   async function reloadMeta() {
     try { state.meta = await api("/api/meta"); } catch (_) { /* keep the old state */ }
     renderTopbar();
-    if (!state.scanId && !state.batchId) { state.browse = null; rerender(); }
+    if (!state.scanId && !state.batchId) { state.browse = null; state.ghBrowse = null; rerender(); }
   }
 
   // ================================================================== theme & top bar
@@ -297,16 +355,33 @@
     try { return localStorage.getItem("ddf-theme") || "dark"; } catch (_) { return "dark"; }
   })());
 
-  function renderTopbar() {
-    const right = document.getElementById("topbar-right");
-    const m = state.meta || {};
-    const dark = document.documentElement.getAttribute("data-theme") === "dark";
+  // The platform whose connection the top bar shows: the open report's, else the one chosen on the home screen.
+  function homePlatform() {
+    if (!state.platform) {
+      let saved = null;
+      try { saved = localStorage.getItem("ddf-platform"); } catch (_) { /* ignore */ }
+      state.platform = saved === "github" ? "github" : "azure";
+    }
+    return state.platform;
+  }
+  function reportPlatform(r) {
+    if (r.platform === "github" || r.platform === "azure") return r.platform;
+    return r.repo && (r.repo.provider === "github" || r.repo.provider === "azure") ? r.repo.provider : homePlatform();
+  }
+  const isGitHubUrl = (u) => /^https:\/\/github\.com\//i.test(u || "");
+  function currentPlatform() {
+    if (state.report) return reportPlatform(state.report);
+    if (state.breport) return (state.breport.repos || []).some((x) => isGitHubUrl(x.url)) ? "github" : "azure";
+    if (state.scan) return isGitHubUrl(state.scan.url) ? "github" : homePlatform();
+    return homePlatform();
+  }
+
+  function azureConnection(m) {
     const auth = m.azure_authenticated;
     const cli = m.azure_cli || {};
     const viaCli = cli.enabled && cli.in_use;  // no browser sign-in: the server uses `az login`
     const howTo = "Not connected to Azure DevOps, so only public projects are visible. Run `az login`, then restart DDF-Paw with: uv run ddf-paw serve --azure-cli";
-    put(right,
-      h("span", { class: "pill", title: "Analysis runs on this server; Microsoft Entra is contacted only for sign-in." }, icon("lock"), "Local analysis · no AI calls"),
+    return [
       viaCli
         ? h("span", { class: "pill", title: cli.signed_in ? "Azure DevOps requests use your Azure CLI sign-in (az login)" : cli.error },
           h("span", { class: "dot " + (cli.signed_in ? "on" : "off") }), cli.signed_in ? "Azure DevOps · " + (cli.account || "Azure CLI") : "Azure CLI not signed in")
@@ -324,6 +399,44 @@
             toast(state.meta && state.meta.azure_cli && state.meta.azure_cli.signed_in ? "Connected with your Azure CLI sign-in." : "Still not signed in: run az login in a terminal.");
           } }, "Check again"))
           : h("button", { class: "btn ghost sm", title: howTo, onclick: () => toast(howTo, 9000) }, "How to connect"),
+    ];
+  }
+
+  function githubConnection(m) {
+    const g = m.github || {};
+    const cli = g.cli || {};
+    const browser = !!state.githubToken;
+    const viaCli = cli.enabled && !browser;  // no browser sign-in: the server uses `gh auth login`
+    const howTo = "Not connected to GitHub: only public repositories can be scanned, without pull request data. Run `gh auth login`, then restart DDF-Paw with: uv run ddf-paw serve --github-cli";
+    const pill = viaCli
+      ? h("span", { class: "pill", title: cli.signed_in ? "GitHub requests use your GitHub CLI sign-in (gh auth login)" : cli.error },
+        h("span", { class: "dot " + (cli.signed_in ? "on" : "off") }), cli.signed_in ? "GitHub · " + (cli.account || "GitHub CLI") : "GitHub CLI not signed in")
+      : h("span", { class: "pill", title: browser ? "Signed in with GitHub" : g.sso_configured ? "Sign in with GitHub to read private repositories and pull requests" : howTo },
+        h("span", { class: "dot " + (browser ? "on" : "off") }), browser ? "GitHub · " + (state.githubLogin || "signed in") : g.sso_configured ? "GitHub not signed in" : "GitHub not connected");
+    let btn = null;
+    if (g.sso_configured) {
+      btn = browser
+        ? h("button", { class: "btn ghost sm", onclick: () => { clearGitHubAuth(); reloadMeta(); toast("Signed out of GitHub."); } }, "Sign out")
+        : h("button", { class: "btn primary sm", onclick: () => beginGitHubSignIn() }, "Sign in with GitHub");
+    } else if (cli.enabled) {
+      btn = cli.signed_in ? null : h("button", { class: "btn primary sm", title: cli.error, onclick: async () => {
+        await reloadMeta();
+        const ok = state.meta && state.meta.github && state.meta.github.cli && state.meta.github.cli.signed_in;
+        toast(ok ? "Connected with your GitHub CLI sign-in." : "Still not signed in: run gh auth login in a terminal.");
+      } }, "Check again");
+    } else {
+      btn = h("button", { class: "btn ghost sm", title: howTo, onclick: () => toast(howTo, 9000) }, "How to connect");
+    }
+    return [pill, btn];
+  }
+
+  function renderTopbar() {
+    const right = document.getElementById("topbar-right");
+    const m = state.meta || {};
+    const dark = document.documentElement.getAttribute("data-theme") === "dark";
+    put(right,
+      h("span", { class: "pill", title: "Analysis runs on this server. Microsoft Entra ID and GitHub are contacted only to sign in and to read repository data." }, icon("lock"), "Local analysis · no AI calls"),
+      currentPlatform() === "github" ? githubConnection(m) : azureConnection(m),
       h("button", {
         class: "btn ghost icon-only", "aria-label": dark ? "Switch to light theme" : "Switch to dark theme", title: "Toggle theme",
         onclick: () => { applyTheme(dark ? "light" : "dark"); renderTopbar(); rerender(); },
@@ -366,17 +479,45 @@
   }
 
   // ================================================================== home
-  const EXAMPLES = [
-    "https://dev.azure.com/{org}/{project}/_git/{repo}",
-    "https://{org}.visualstudio.com/{project}/_git/{repo}",
-    "https://{server}/{collection}/{project}/_git/{repo}",
-  ];
+  const EXAMPLES = {
+    azure: [
+      "https://dev.azure.com/{org}/{project}/_git/{repo}",
+      "https://{org}.visualstudio.com/{project}/_git/{repo}",
+      "https://{server}/{collection}/{project}/_git/{repo}",
+    ],
+    github: ["https://github.com/{owner}/{repo}"],
+  };
+  const PLATFORMS = {
+    azure: { label: "Azure DevOps", sub: "Azure Repos · dev.azure.com and Azure DevOps Server", icon: "building" },
+    github: { label: "GitHub", sub: "github.com · including Enterprise Cloud organizations", icon: "git" },
+  };
+
+  // Home-screen platform picker: which system to browse and connect to. Any URL can still be pasted.
+  function platformPicker() {
+    const current = homePlatform();
+    const dd = dropdown({
+      label: "Platform", icon: PLATFORMS[current].icon,
+      options: () => Object.entries(PLATFORMS).map(([value, p]) => ({ value, label: p.label, sub: p.sub })),
+      isSelected: (v) => homePlatform() === v,
+      onToggle: (v) => {
+        if (v === state.platform) return;
+        state.platform = v;
+        try { localStorage.setItem("ddf-platform", v); } catch (_) { /* ignore */ }
+        renderTopbar();
+        renderHome();
+      },
+      summary: () => ({ text: PLATFORMS[homePlatform()].label }),
+    });
+    return h("div", { class: "platform-pick" }, dd.root);
+  }
 
   function renderHome() {
     document.title = "DDF-Paw · Sniffing out anomalies in your data";
-    const browseOk = !!(state.meta && state.meta.azure_browse && state.meta.azure_browse.enabled);
+    const gh = homePlatform() === "github";
+    const m = state.meta || {};
+    const browseOk = gh ? !!(m.github && m.github.browse && m.github.browse.enabled) : !!(m.azure_browse && m.azure_browse.enabled);
     const modes = [
-      browseOk ? ["browse", "Browse Azure DevOps", "building"] : null,
+      browseOk ? ["browse", gh ? "Browse GitHub" : "Browse Azure DevOps", gh ? "git" : "building"] : null,
       ["url", "Paste a repository URL", "git"],
       ["local", "Local folder", "folder"],
     ].filter(Boolean);
@@ -394,12 +535,18 @@
         type: "button", role: "tab", "aria-selected": String(mode === key),
         onclick: () => { if (state.homeMode === key) return; state.homeMode = key; try { localStorage.setItem("ddf-mode", key); } catch (_) { /* ignore */ } renderHome(); },
       }, icon(ic), label)));
-    const ledes = {
-      browse: `Pick repositories straight from your Azure DevOps organization. DDF-Paw mirrors every branch, replays the push log and pull requests, runs ${state.meta ? state.meta.checks : "40+"} validations including the WFX Loot threat pack, and consolidates the results — entirely on this server.`,
-      url: `Paste a repository URL. DDF-Paw mirrors every branch, replays the push log and pull requests, and runs ${state.meta ? state.meta.checks : "40+"} validations including the WFX Loot threat pack — entirely on this server.`,
-      local: "Enter the location of a folder on the machine running DDF-Paw. A git repository is scanned with every branch and its history; any other folder as a snapshot of its current files. The folder is only read, never changed.",
+    const checks = state.meta ? state.meta.checks : "40+";
+    const ledes = gh ? {
+      browse: `Pick repositories straight from your GitHub organizations or account. DDF-Paw mirrors every branch, replays the activity log and every pull request with its reviews and comments, runs ${checks} validations including the WFX Loot threat pack, and consolidates the results — entirely on this server.`,
+      url: `Paste a GitHub repository URL. DDF-Paw mirrors every branch, replays the activity log and pull requests, and runs ${checks} validations including the WFX Loot threat pack — entirely on this server.`,
+    } : {
+      browse: `Pick repositories straight from your Azure DevOps organization. DDF-Paw mirrors every branch, replays the push log and pull requests, runs ${checks} validations including the WFX Loot threat pack, and consolidates the results — entirely on this server.`,
+      url: `Paste a repository URL. DDF-Paw mirrors every branch, replays the push log and pull requests, and runs ${checks} validations including the WFX Loot threat pack — entirely on this server.`,
     };
-    const panels = { browse: browsePanel, url: urlPanel, local: localPanel };
+    Object.assign(ledes, {
+      local: "Enter the location of a folder on the machine running DDF-Paw. A git repository is scanned with every branch and its history; any other folder as a snapshot of its current files. The folder is only read, never changed.",
+    });
+    const panels = { browse: gh ? githubBrowsePanel : browsePanel, url: urlPanel, local: localPanel };
 
     const caps = [
       ["branch", "Branch forensics", "Every branch tracked — feature, release, user. Deleted branches, force pushes, look-alike names, stale and unreviewed work."],
@@ -418,6 +565,7 @@
         h("h1", { class: "hero-title" }, "DDF-Paw"),
         h("p", { class: "tagline" }, "Sniffing out anomalies in your data"),
         h("p", { class: "lede" }, ledes[mode]),
+        platformPicker(),
         tabs,
         scanModeBar(),
         panels[mode](),
@@ -443,9 +591,10 @@
   }
 
   function urlPanel() {
+    const gh = homePlatform() === "github";
     const input = h("input", {
       class: "scan-input", type: "url", name: "url", required: true, autocomplete: "off", spellcheck: "false",
-      placeholder: "https://dev.azure.com/org/project/_git/repository", "aria-label": "Repository URL",
+      placeholder: gh ? "https://github.com/owner/repository" : "https://dev.azure.com/org/project/_git/repository", "aria-label": "Repository URL",
     });
     const err = h("div", { class: "form-error", role: "alert", hidden: true });
     const btn = h("button", { class: "btn primary", type: "submit" }, icon("shieldCheck"), "Scan repository");
@@ -472,7 +621,7 @@
       },
     }, h("div", { class: "scan-row" }, h("label", { class: "scan-input-wrap" }, icon("git"), input), btn));
     return [form, err,
-      h("div", { class: "form-hint" }, "Formats:", EXAMPLES.map((ex) => h("button", { type: "button", class: "chip-btn", onclick: () => { input.value = ex; input.focus(); } }, ex)))];
+      h("div", { class: "form-hint" }, "Formats:", EXAMPLES[gh ? "github" : "azure"].map((ex) => h("button", { type: "button", class: "chip-btn", onclick: () => { input.value = ex; input.focus(); } }, ex)))];
   }
 
   // ------------------------------------------------------------------ scan mode: deep scan or date range
@@ -963,6 +1112,165 @@
     ];
   }
 
+  // ------------------------------------------------------------------ GitHub browser
+  // GitHub has no projects: pick an organization (or a user account), then its repositories.
+  const GH_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+
+  function githubBrowsePanel() {
+    if (!state.ghBrowse) {
+      let owner = null;
+      try { owner = localStorage.getItem("ddf-gh-owner"); } catch (_) { /* ignore */ }
+      state.ghBrowse = {
+        owner: owner && GH_OWNER_RE.test(owner) ? owner : null, owners: null, info: null,
+        repos: null, repoErr: null, repoLoading: false, sel: new Map(), seq: 0,
+      };
+    }
+    const G = state.ghBrowse;
+    const err = h("div", { class: "form-error", role: "alert", hidden: true });
+    const chips = h("div", { class: "chips" });
+    const selInfo = h("span", { class: "sel-info" });
+    const go = h("button", { type: "button", class: "btn primary go" });
+    const scannable = (r) => !r.disabled && !r.empty;
+    const setRepo = (name, on) => {
+      if (!on) { G.sel.delete(name); return; }
+      const r = (G.repos || []).find((x) => x.name === name);
+      if (r && scannable(r)) G.sel.set(name, r);
+    };
+
+    const ownerInput = h("input", { type: "text", placeholder: "Organization or user", "aria-label": "GitHub organization or user name", maxlength: "39", spellcheck: "false", autocomplete: "off" });
+    const useOwner = () => {
+      const v = ownerInput.value.trim();
+      if (!GH_OWNER_RE.test(v)) { toast("Enter a valid GitHub organization or user name (letters, digits and single hyphens)"); ownerInput.focus(); return; }
+      ownerDD.close(true);
+      selectOwner(v);
+    };
+    ownerInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); useOwner(); } });
+    const ownerFooter = h("div", { class: "dd-footer" }, h("span", { class: "faint" }, "Other organization or user"), h("div", { class: "dd-footer-row" }, ownerInput, h("button", { type: "button", class: "btn sm", onclick: useOwner }, "Open")));
+
+    const SOURCE = { demo: "Fictitious demo organization", config: "Configured on the server", sso: "From your GitHub sign-in", manual: "Entered manually" };
+    const ownerDD = dropdown({
+      label: "Organization or user", icon: "building",
+      options: () => {
+        const list = (G.owners || []).map((o) => ({ value: o.name, label: o.name, sub: o.kind === "user" ? "Your account" : SOURCE[o.source] }));
+        if (G.owner && !list.some((o) => o.value === G.owner)) list.push({ value: G.owner, label: G.owner, sub: SOURCE.manual });
+        return list;
+      },
+      isSelected: (v) => G.owner === v,
+      onToggle: (v) => selectOwner(v),
+      summary: () => (G.owner ? { text: G.owner } : { text: G.owners === null ? "Loading…" : "Choose an organization or user", placeholder: true }),
+      status: () => (G.owners === null ? { loading: "Listing your organizations…" } : null),
+      note: () => (G.info && G.info.discovery_error ? h("div", { class: "dd-note" }, icon("info"), G.info.discovery_error) : null),
+      footer: () => (G.info && G.info.restricted ? null : ownerFooter),
+      emptyText: "No organizations found.",
+    });
+    const repoDD = dropdown({
+      label: "Repositories", icon: "git", multi: true, search: true, searchPlaceholder: "Filter repositories",
+      isDisabled: () => !G.owner,
+      options: () => (G.repos || []).map((r) => ({
+        value: r.name, label: r.name,
+        sub: [r.visibility, r.default_branch, fmtBytes(r.size)].filter(Boolean).join(" · ") || null,
+        disabled: !scannable(r), reason: r.disabled ? "disabled" : r.empty ? "empty" : r.archived ? "archived" : r.fork ? "fork" : null,
+        title: r.disabled ? "Disabled on GitHub: it cannot be cloned" : r.empty ? "Empty repository: nothing to scan" : r.description || null,
+      })),
+      isSelected: (v) => G.sel.has(v),
+      onToggle: (v, on) => { setRepo(v, on); paintSelection(); },
+      onSetMany: (vals, on) => { vals.forEach((v) => setRepo(v, on)); paintSelection(); },
+      onClear: () => { G.sel.clear(); paintSelection(); },
+      summary: () => {
+        const k = G.sel.size;
+        if (!G.owner) return { text: "Choose an organization or user first", placeholder: true };
+        if (!k) return { text: G.repoLoading ? "Loading repositories…" : G.repoErr ? "Repositories unavailable" : "Select repositories", placeholder: true };
+        return { text: k === 1 ? [...G.sel.keys()][0] : `${k} repositories selected` };
+      },
+      countText: () => (G.repos ? `${G.sel.size} of ${G.repos.filter(scannable).length}` : ""),
+      status: () => (G.repoLoading ? { loading: "Loading repositories…" } : G.repoErr ? { error: G.repoErr } : null),
+      emptyText: "No repositories visible to the server's GitHub credentials.",
+    });
+
+    function refreshAll() { ownerDD.refresh(); repoDD.refresh(); paintSelection(); }
+
+    async function selectOwner(name) {
+      if (G.owner === name && (G.repos || G.repoLoading)) return;
+      G.owner = name;
+      try { localStorage.setItem("ddf-gh-owner", name); } catch (_) { /* ignore */ }
+      G.repos = null; G.repoErr = null; G.sel.clear(); G.repoLoading = true;
+      refreshAll();
+      const seq = ++G.seq;
+      try {
+        const res = await api("/api/github/repos?owner=" + encodeURIComponent(name));
+        if (seq !== G.seq) return;
+        G.repos = res.repos;
+      } catch (ex) {
+        if (seq !== G.seq) return;
+        G.repos = [];
+        G.repoErr = ex.message;
+      }
+      G.repoLoading = false;
+      refreshAll();
+    }
+
+    function paintSelection() {
+      const sel = [...G.sel.values()];
+      const k = sel.length;
+      go.disabled = !k;
+      put(go, icon("shieldCheck"), k > 1 ? `Scan ${k} repositories` : "Scan repository");
+      put(selInfo, k ? `${k} repositor${k === 1 ? "y" : "ies"} of ${G.owner}${k > 1 ? " · consolidated report" : ""}` : "");
+      put(chips, k
+        ? [sel.slice(0, 12).map((r) => h("span", { class: "chip" }, h("span", { class: "faint" }, G.owner + " /"), r.name,
+            h("button", { type: "button", "aria-label": `Remove ${G.owner}/${r.name}`, title: "Remove", onclick: () => { G.sel.delete(r.name); repoDD.refresh(); paintSelection(); } }, icon("x")))),
+          k > 12 ? h("span", { class: "chip more" }, `+${k - 12} more`) : null,
+          h("button", { type: "button", class: "link-btn", onclick: () => { G.sel.clear(); repoDD.refresh(); paintSelection(); } }, "Clear")]
+        : h("span", { class: "faint" }, !G.owner ? "Choose an organization or user to list its repositories." : "Tick one or more repositories. Two or more produce a consolidated report."));
+    }
+
+    go.addEventListener("click", async () => {
+      const sel = [...G.sel.values()];
+      if (!sel.length) return;
+      err.hidden = true;
+      go.disabled = true;
+      put(go, icon("refresh"), "Starting…");
+      try {
+        if (sel.length === 1) {
+          const res = await api("/api/scans", { method: "POST", body: JSON.stringify({ url: sel[0].scan_url, ...scanBody() }) });
+          state.tab = "overview";
+          location.hash = "#/scan/" + res.id;
+        } else {
+          const res = await api("/api/batches", { method: "POST", body: JSON.stringify({ platform: "github", org: G.owner, repos: sel.map((r) => ({ name: r.name })), ...scanBody() }) });
+          state.btab = "overview";
+          location.hash = "#/batch/" + res.id;
+        }
+      } catch (ex) {
+        put(err, icon("alert"), ex.message);
+        err.hidden = false;
+        paintSelection();
+      }
+    });
+
+    const reopen = () => { if (G.owner) { const o = G.owner; G.owner = null; selectOwner(o); } };
+    paintSelection();
+    if (G.owners === null) {
+      api("/api/github/owners").then((res) => {
+        G.owners = res.owners;
+        G.info = res;
+        const names = res.owners.map((o) => o.name);
+        if (res.restricted && G.owner && !names.includes(G.owner)) G.owner = null;
+        if (!G.owner && names.length) G.owner = names[0];
+        refreshAll();
+        reopen();
+      }).catch((ex) => { G.owners = []; G.info = { discovery_error: ex.message }; refreshAll(); reopen(); });
+    } else if (G.owner && G.repos === null && !G.repoLoading) {
+      reopen();
+    }
+
+    return [
+      h("div", { class: "browse card" },
+        h("div", { class: "browse-grid two" }, ownerDD.root, repoDD.root),
+        h("div", { class: "browse-foot" }, h("div", { class: "browse-sel" }, chips, selInfo), go)),
+      err,
+      h("div", { class: "form-hint" }, icon("lock"), "Listing uses the server's GitHub credentials; nothing leaves this server except read-only calls to api.github.com and github.com."),
+    ];
+  }
+
   // ------------------------------------------------------------------ recent lists
   function minibar(t) {
     return h("div", { class: "minibar", title: SEVS.slice(0, 4).map((k) => `${SEV_LABEL[k]}: ${t[k] || 0}`).join(" · ") },
@@ -1070,6 +1378,7 @@
       h("div", { class: "progress-meta" }, h("span", {}, scan.message || ""), h("span", { class: "num" }, failed ? "" : `${pct}% · ${secs}s`)),
       failed ? h("div", { class: "error-box" }, h("b", {}, "What went wrong: "), scan.error || "Unknown error") : null,
       h("ol", { class: "stages" }, STAGES.map(([key, title, sub], i) => {
+        if (key === "api" && isGitHubUrl(scan.url)) [title, sub] = ["GitHub API", "Pull requests, reviews, comments, activity log, branch protection, audit"];
         const cls = failed ? (i < idx ? "done" : "") : i < idx ? "done" : i === idx && scan.status === "running" ? "active" : "";
         return h("li", { class: cls }, h("span", { class: "stage-dot" }, i < idx ? icon("check") : null),
           h("div", {}, h("div", {}, title), h("div", { class: "faint", style: { fontSize: "12px" } }, sub)));
@@ -1094,6 +1403,7 @@
 
   function renderReport() {
     const r = state.report;
+    renderTopbar();
     document.title = `${r.repo.display_name} · DDF-Paw`;
     const cl = r.checklist;
     const st = counts(cl, "status");
@@ -1122,8 +1432,10 @@
        prs: renderPRTab, pushes: renderPushTab, threat: renderThreatTab })[state.tab](content, r);
   }
 
-  const PROVIDER_LABEL = { azure: "Azure Repos", generic: "Git remote", local: "Local git repository", folder: "Local folder snapshot" };
-  const PROVIDER_ICON = { azure: "shield", generic: "git", local: "git", folder: "folder" };
+  const PROVIDER_LABEL = { azure: "Azure Repos", github: "GitHub", generic: "Git remote", local: "Local git repository", folder: "Local folder snapshot" };
+  const PROVIDER_ICON = { azure: "shield", github: "git", generic: "git", local: "git", folder: "folder" };
+  const apiName = (r) => (reportPlatform(r) === "github" ? "GitHub" : "Azure DevOps");
+  const prLabel = (r, id) => (reportPlatform(r) === "github" ? "#" : "!") + id;
 
   function renderHeader(r) {
     const repo = r.repo;
@@ -1182,7 +1494,7 @@
       h("div", { class: "card stat" }, h("span", { class: "stat-label" }, icon("branch"), "Branches"), h("span", { class: "stat-value" }, n(s.branches_active)),
         h("span", { class: "stat-sub" }, `${n(s.branches_feature)} feature · ${n(s.branches_deleted)} deleted · ${n(s.branches_stale)} stale`)),
       h("div", { class: "card stat" }, h("span", { class: "stat-label" }, icon("pr"), "Pull requests"), h("span", { class: "stat-value" }, hasPR ? n(s.prs_total) : "—"),
-        h("span", { class: "stat-sub" }, hasPR ? `${n(s.prs_flagged)} flagged · ${n(s.prs_active)} active` : "Needs Azure DevOps API")),
+        h("span", { class: "stat-sub" }, hasPR ? `${n(s.prs_flagged)} flagged · ${n(s.prs_active)} active` : `Needs the ${apiName(r)} API`)),
     );
   }
 
@@ -1286,7 +1598,7 @@
     const prs = r.pull_requests;
     const completed = prs.filter((p) => p.status === "completed");
     const rate = (flag) => completed.length ? Math.round((completed.filter((p) => p.flags.includes(flag)).length / completed.length) * 1000) / 10 : 0;
-    const prCard = chartCard("Pull request outcomes", caps().has("prs") ? `${n(prs.length)} pull requests` : "Requires Microsoft Entra sign-in",
+    const prCard = chartCard("Pull request outcomes", caps().has("prs") ? `${n(prs.length)} pull requests` : reportPlatform(r) === "github" ? "Requires a GitHub sign-in" : "Requires Microsoft Entra sign-in",
       (el) => {
         C.segmented(el, prParts, { ariaLabel: "Pull requests by status", emptyText: "No pull request data" });
         if (completed.length) {
@@ -1483,13 +1795,13 @@
     const f = state.f;
     const rows = r.branches.map((b) => ({
       name: b.name, kind: b.kind, status: b.status, time: b.last_commit_time, who: b.creator || b.last_author,
-      detail: b.ahead !== null && b.ahead !== undefined ? `+${b.ahead} / −${b.behind ?? "?"}` : "—", prs: b.pr_ids.length ? b.pr_ids.map((x) => "!" + x).join(", ") : "—",
+      detail: b.ahead !== null && b.ahead !== undefined ? `+${b.ahead} / −${b.behind ?? "?"}` : "—", prs: b.pr_ids.length ? b.pr_ids.map((x) => prLabel(r, x)).join(", ") : "—",
       sub: b.creator && b.last_author && b.creator !== b.last_author ? `created by ${b.creator}` : b.created_at ? `created ${rel(b.created_at)}` : "",
     })).concat(r.deleted_branches.map((d) => ({
       name: d.name, kind: d.kind, status: "deleted", time: d.deleted_at, who: d.deleted_by || "—",
-      detail: d.source === "push-log" ? (d.merged ? "merged" : "NOT merged") + (d.via_pr ? ` · on PR !${d.via_pr} completion` : "") + (d.lifetime_hours !== null && d.lifetime_hours !== undefined ? ` · lived ${d.lifetime_hours < 48 ? d.lifetime_hours.toFixed(1) + " h" : Math.round(d.lifetime_hours / 24) + " d"}` : "")
+      detail: d.source === "push-log" ? (d.merged ? "merged" : "NOT merged") + (d.via_pr ? ` · on PR ${prLabel(r, d.via_pr)} completion` : "") + (d.lifetime_hours !== null && d.lifetime_hours !== undefined ? ` · lived ${d.lifetime_hours < 48 ? d.lifetime_hours.toFixed(1) + " h" : Math.round(d.lifetime_hours / 24) + " d"}` : "")
         : "inferred from " + d.source.replace("-", " "),
-      prs: d.pr_ids && d.pr_ids.length ? d.pr_ids.map((x) => "!" + x).join(", ") : "—",
+      prs: d.pr_ids && d.pr_ids.length ? d.pr_ids.map((x) => prLabel(r, x)).join(", ") : "—",
       sub: d.created_by ? `created by ${d.created_by}` : "", anomalous: d.source === "push-log" && !d.merged && !d.via_pr,
     })));
     const c = {
@@ -1520,7 +1832,7 @@
         seg([["all", "All", c.all], ["feature", "Feature/fix", c.feature], ["active", "Active", c.active], ["stale", "Stale", c.stale], ["merged", "Merged", c.merged], ["deleted", "Deleted", c.deleted]], f.bv || "all", (v) => { f.bv = v; renderReport(); }),
         searchBox(f.bq, "Search branches or people", (v) => { f.bq = v; draw(); }),
       ),
-      caps().has("pushes") ? null : h("div", { class: "banner" }, icon("info"), h("div", {}, "Deleted branches are inferred from merge history. Sign in with Microsoft to read the authoritative push log: who deleted which branch, when, and whether it was merged.")),
+      caps().has("pushes") ? null : h("div", { class: "banner" }, icon("info"), h("div", {}, `Deleted branches are inferred from merge history. Sign in ${reportPlatform(r) === "github" ? "to GitHub" : "with Microsoft"} to read the authoritative push log: who deleted which branch, when, and whether it was merged.`)),
       body,
     );
     draw();
@@ -1531,13 +1843,18 @@
     const f = state.f;
     const prs = r.pull_requests;
     if (!caps().has("prs")) {
-      put(root, h("div", { class: "card empty" }, icon("pr"), h("div", {}, h("b", {}, "Pull request data needs the Azure DevOps API."), h("p", {}, "Sign in with Microsoft and re-scan to track every pull request, reviewer vote and completion option."))));
+      const gh = reportPlatform(r) === "github";
+      put(root, h("div", { class: "card empty" }, icon("pr"), h("div", {}, h("b", {}, `Pull request data needs the ${apiName(r)} API.`),
+        h("p", {}, gh ? "Sign in to GitHub (gh auth login, or Sign in with GitHub) and re-scan to track every pull request, review and comment."
+          : "Sign in with Microsoft and re-scan to track every pull request, reviewer vote and completion option."))));
       return;
     }
+    const ghPRs = reportPlatform(r) === "github";
     const sc = counts(prs, "status");
     const flagged = prs.filter((p) => p.flags.length).length;
     const body = h("div", { class: "card" });
-    const VOTE = { 10: "approved", 5: "approved w/ suggestions", 0: "no vote", "-5": "waiting", "-10": "rejected" };
+    const VOTE = ghPRs ? { 10: "approved", 0: "commented or review requested", "-10": "changes requested" }
+      : { 10: "approved", 5: "approved w/ suggestions", 0: "no vote", "-5": "waiting", "-10": "rejected" };
     const draw = () => {
       const q = (f.pq || "").toLowerCase();
       const v = f.pv || "all";
@@ -1545,7 +1862,7 @@
       put(body, pick.length ? h("div", { class: "table-wrap" }, h("table", { class: "data" },
         h("thead", {}, h("tr", {}, h("th", {}, "Pull request"), h("th", {}, "Status"), h("th", {}, "Author"), h("th", {}, "Source → target"), h("th", {}, "Reviews"), h("th", {}, "Completed by"), h("th", {}, "Flags"), h("th", {}, "Created"))),
         h("tbody", {}, pick.slice(0, 1000).map((p) => h("tr", {},
-          h("td", {}, h("div", { class: "cell-title" }, h("span", { class: "kbd-id" }, "!" + p.id), " ", p.title), p.url ? h("div", { class: "cell-sub" }, h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Open in Azure DevOps ", icon("external"))) : null),
+          h("td", {}, h("div", { class: "cell-title" }, h("span", { class: "kbd-id" }, prLabel(r, p.id)), " ", p.title), p.url ? h("div", { class: "cell-sub" }, h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, `Open in ${apiName(r)} `, icon("external"))) : null),
           h("td", {}, h("span", { class: "tag" }, p.status)),
           h("td", { class: "nowrap" }, p.author || "—"),
           h("td", { class: "mono", style: { fontSize: "12px" } }, p.source, " → ", p.target),
@@ -1570,7 +1887,10 @@
     const f = state.f;
     const ev = r.ref_events;
     if (!caps().has("pushes")) {
-      put(root, h("div", { class: "card empty" }, icon("push"), h("div", {}, h("b", {}, "The push log needs the Azure DevOps API."), h("p", {}, "After Microsoft sign-in, every branch/tag creation, update, deletion and force push is replayed with who and when."))));
+      put(root, h("div", { class: "card empty" }, icon("push"), h("div", {}, h("b", {}, `The push log needs the ${apiName(r)} API.`),
+        h("p", {}, reportPlatform(r) === "github"
+          ? "After signing in to GitHub, every branch creation, push, deletion and force push in the repository's activity log is replayed with who and when."
+          : "After Microsoft sign-in, every branch/tag creation, update, deletion and force push is replayed with who and when."))));
       return;
     }
     const LABEL = { create: "created", delete: "deleted", update: "updated", force: "force-pushed" };
@@ -1733,6 +2053,7 @@
   function renderBatch() {
     const R = state.breport;
     if (!R) return;
+    renderTopbar();
     document.title = `${R.batch.name} · DDF-Paw`;
     const sevCount = R.findings.filter((f) => f.severity !== "info").length;
     const tabs = [
@@ -1780,10 +2101,11 @@
 
   async function rescanBatch() {
     const R = state.breport;
-    const repos = R.repos.filter((r) => r.project).map((r) => ({ project: r.project, name: r.name }));
+    const gh = R.repos.length > 0 && R.repos.every((r) => isGitHubUrl(r.url));
+    const repos = gh ? R.repos.map((r) => ({ name: r.name })) : R.repos.filter((r) => r.project).map((r) => ({ project: r.project, name: r.name }));
     if (!repos.length || !confirm(`Start a new scan of ${repos.length} repositories? This report and its notes are kept.`)) return;
     try {
-      const res = await api("/api/batches", { method: "POST", body: JSON.stringify({ org: R.batch.org, repos, ...scanBodyFrom(R.scan) }) });
+      const res = await api("/api/batches", { method: "POST", body: JSON.stringify({ ...(gh ? { platform: "github" } : {}), org: R.batch.org, repos, ...scanBodyFrom(R.scan) }) });
       state.btab = "overview";
       location.hash = "#/batch/" + res.id;
     } catch (ex) { toast(ex.message); }

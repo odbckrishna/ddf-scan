@@ -131,7 +131,7 @@ def demo_client(tmp_path, monkeypatch):
 
     windows = []
 
-    def fake_build_demo(work=None, repo="payments-api", project="Payments"):
+    def fake_build_demo(work=None, repo="payments-api", project="Payments", platform="azure"):
         ref = parse_repo_url(f"https://dev.azure.com/acme-demo/{project}/_git/{repo}", Settings(), check_host=False)
         return ref, None, None
 

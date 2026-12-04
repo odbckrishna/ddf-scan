@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 STAGES = [
     ("clone", "Cloning mirror", 28),
     ("history", "Reading history", 12),
-    ("api", "Azure DevOps API", 15),
+    ("api", "Azure DevOps or GitHub API", 15),
     ("content", "Scanning content", 32),
     ("checks", "Running checks", 9),
     ("report", "Building report", 4),
@@ -47,11 +47,23 @@ MAX_FINDINGS_PER_CHECK = 100
 CAPABILITY_LABELS = {
     "git": "git mirror",
     "azure": "Azure DevOps API",
-    "prs": "pull request data (Azure DevOps API)",
-    "pushes": "push log (Azure DevOps API)",
-    "policies": "branch policies (Azure DevOps API)",
-    "audit": "audit log (Azure DevOps 'Read audit log' scope)",
+    "github": "GitHub API",
+    "prs": "pull request data ({api} API)",
+    "pr_threads": "pull request comments ({api} API)",
+    "pushes": "push log ({api} API)",
+    "policies": "branch policies ({api} API)",
+    "audit": "audit log ({audit})",
 }
+_AUDIT_SOURCE = {
+    "azure": "Azure DevOps 'Read audit log' scope",
+    "github": "GitHub Enterprise Cloud organization audit log, read:audit_log scope",
+}
+
+
+def capability_label(cap: str, platform: str | None) -> str:
+    api = {"azure": "Azure DevOps", "github": "GitHub"}.get(platform or "", "Azure DevOps or GitHub")
+    audit = _AUDIT_SOURCE.get(platform or "", "Azure DevOps or GitHub audit log")
+    return CAPABILITY_LABELS.get(cap, cap).format(api=api, audit=audit)
 
 SinkFn = Callable[[str, float, str], None]
 
@@ -138,7 +150,7 @@ def run_checks(snap: Snapshot, settings: Settings) -> list[CheckResult]:
             continue
         missing = [r for r in spec.requires if r not in snap.capabilities]
         if missing:
-            labels = ", ".join(CAPABILITY_LABELS.get(m, m) for m in missing)
+            labels = ", ".join(capability_label(m, snap.platform) for m in missing)
             results.append(
                 CheckResult(
                     id=spec.id, title=spec.title, category=spec.category, description=spec.description,
@@ -316,6 +328,7 @@ def build_report(snap: Snapshot, results: list[CheckResult], settings: Settings,
         },
         "scanned_at": snap.now,
         "scan": snap.window.to_dict() if snap.window is not None else {"mode": "deep"},
+        "platform": snap.platform,
         "duration_s": round(time.time() - started, 1),
         "score": score,
         "grade": grade,
@@ -386,6 +399,7 @@ def run_scan(
     azure_client: Any = None,
     scan_id: str | None = None,
     window: ScanWindow | None = None,
+    github_client: Any = None,
 ) -> dict[str, Any]:
     """Deep scan (window None): the whole history. Date range: only activity inside the window."""
     load_all()
@@ -395,7 +409,7 @@ def run_scan(
     scan_id = scan_id or uuid.uuid4().hex[:12]
     work = Path(settings.work_dir) / scan_id
     try:
-        snap = Collector(ref, settings, work, tracker, azure_client, window).run()
+        snap = Collector(ref, settings, work, tracker, azure_client, window, github_client=github_client).run()
         if window is not None and snap.window is None:
             snap.gaps.append("The date range does not apply to a plain folder (one snapshot of its current files): all files were scanned.")
         elif snap.window is not None:

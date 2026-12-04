@@ -1,4 +1,4 @@
-"""Pull request governance checks (Azure DevOps API data)."""
+"""Pull request governance checks (Azure DevOps or GitHub API data)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _targets_default(snap: Snapshot, pr: PullRequest) -> bool:
 
 def _pr_finding(check_id: str, pr: PullRequest, title: str, sev: Severity, description: str, recommendation: str, **evidence) -> Finding:
     ev = {
-        "pull_request": f"!{pr.id}",
+        "pull_request": pr.label,
         "source": pr.source.replace("refs/heads/", ""),
         "target": pr.target.replace("refs/heads/", ""),
         "author": pr.author,
@@ -40,7 +40,7 @@ def _pr_finding(check_id: str, pr: PullRequest, title: str, sev: Severity, descr
         severity=sev,
         category=CAT,
         description=description,
-        location=f"PR !{pr.id}",
+        location=f"PR {pr.label}",
         actor=pr.closed_by or pr.author,
         when=pr.closed or pr.created,
         evidence=ev,
@@ -72,19 +72,23 @@ def inventory(snap: Snapshot, ctx) -> Outcome:
     "PR-002",
     "Branch policies bypassed on completion",
     CAT,
-    description="Pull requests completed with 'Override branch policies and enable merge' (bypassPolicy).",
-    recommendation="Limit 'Bypass policies when completing pull requests' to a break-glass group and review every use.",
+    description="Pull requests completed with 'Override branch policies and enable merge' (Azure DevOps bypassPolicy), or merged "
+                "while the organization audit log records a branch-protection override (GitHub protected_branch.policy_override).",
+    recommendation="Limit who may bypass branch policies or branch protection to a break-glass group and review every use.",
     severity=Severity.HIGH,
     requires=("prs",),
 )
 def bypassed(snap: Snapshot, ctx) -> Outcome:
+    if snap.platform == "github" and not snap.has("audit"):
+        return Outcome(status=Status.NA, summary="Not evaluated - GitHub records branch-protection overrides only in the organization "
+                                                 "audit log (GitHub Enterprise Cloud, read:audit_log scope), which was not available.")
     findings = []
     for pr in _completed(snap):
         if not pr.bypass_policy:
             continue
         sev = Severity.CRITICAL if _targets_default(snap, pr) else Severity.HIGH
         findings.append(
-            _pr_finding("PR-002", pr, f"PR !{pr.id} completed with policy bypass", sev,
+            _pr_finding("PR-002", pr, f"PR {pr.label} completed with policy bypass", sev,
                         f"'{pr.title}' was merged by {pr.closed_by or 'unknown'} overriding branch policies.",
                         "Confirm the bypass was authorised and review the change post-hoc.",
                         bypass_reason=pr.bypass_reason or "(no reason given)")
@@ -97,7 +101,8 @@ def bypassed(snap: Snapshot, ctx) -> Outcome:
     "Self-approved pull requests",
     CAT,
     description="Completed pull requests where the only approving vote came from the author.",
-    recommendation="Disable 'Allow requestors to approve their own changes' in the Minimum number of reviewers policy.",
+    recommendation="Azure DevOps: disable 'Allow requestors to approve their own changes' in the Minimum number of reviewers policy. "
+                   "(GitHub never counts an author's own approval.)",
     severity=Severity.HIGH,
     requires=("prs",),
 )
@@ -107,7 +112,7 @@ def self_approved(snap: Snapshot, ctx) -> Outcome:
         approvers = pr.approvers
         if approvers and all(r.unique and r.unique == pr.author_unique for r in approvers):
             findings.append(
-                _pr_finding("PR-003", pr, f"PR !{pr.id} approved only by its author", Severity.HIGH,
+                _pr_finding("PR-003", pr, f"PR {pr.label} approved only by its author", Severity.HIGH,
                             f"'{pr.title}' by {pr.author} was approved solely by the author and merged.",
                             "Re-review the change with an independent reviewer.")
             )
@@ -119,7 +124,8 @@ def self_approved(snap: Snapshot, ctx) -> Outcome:
     "Merged without any approval",
     CAT,
     description="Completed pull requests with no approving vote at all.",
-    recommendation="Require at least one (ideally two) approvals with a blocking Minimum number of reviewers policy.",
+    recommendation="Require at least one (ideally two) approvals: a blocking Minimum number of reviewers policy (Azure DevOps) or "
+                   "'Require a pull request before merging' with required approvals (GitHub branch protection or ruleset).",
     severity=Severity.HIGH,
     requires=("prs",),
 )
@@ -130,7 +136,7 @@ def no_approval(snap: Snapshot, ctx) -> Outcome:
             continue
         sev = Severity.HIGH if _targets_default(snap, pr) else Severity.MEDIUM
         findings.append(
-            _pr_finding("PR-004", pr, f"PR !{pr.id} merged with zero approvals", sev,
+            _pr_finding("PR-004", pr, f"PR {pr.label} merged with zero approvals", sev,
                         f"'{pr.title}' was merged into {pr.target.replace('refs/heads/', '')} without any approving review.",
                         "Review the change retroactively and enforce reviewer policies.")
         )
@@ -141,8 +147,9 @@ def no_approval(snap: Snapshot, ctx) -> Outcome:
     "PR-005",
     "Merged despite a rejection",
     CAT,
-    description="Completed pull requests where a reviewer's vote was 'Rejected' at completion time.",
-    recommendation="Enable 'Block completion if any reviewer rejects' (allowDownvotes=false) in the reviewers policy.",
+    description="Completed pull requests where a reviewer's vote was 'Rejected' (GitHub: 'Changes requested') at completion time.",
+    recommendation="Azure DevOps: turn off 'Allow completion even if some reviewers vote to wait or reject'. GitHub: require approving "
+                   "reviews in branch protection, so a 'Changes requested' review blocks merging until it is dismissed.",
     severity=Severity.HIGH,
     requires=("prs",),
 )
@@ -151,7 +158,7 @@ def merged_over_rejection(snap: Snapshot, ctx) -> Outcome:
     for pr in _completed(snap):
         if pr.rejecters:
             findings.append(
-                _pr_finding("PR-005", pr, f"PR !{pr.id} merged over a rejection", Severity.HIGH,
+                _pr_finding("PR-005", pr, f"PR {pr.label} merged over a rejection", Severity.HIGH,
                             f"'{pr.title}' was merged although {', '.join(r.name for r in pr.rejecters)} rejected it.",
                             "Find out why the rejection was overridden.")
             )
@@ -175,7 +182,7 @@ def quick_merges(snap: Snapshot, ctx) -> Outcome:
         minutes = (pr.closed - pr.created).total_seconds() / 60
         if minutes < 5 and "automation" not in (pr.source or ""):
             findings.append(
-                _pr_finding("PR-006", pr, f"PR !{pr.id} merged {minutes:.1f} min after creation", Severity.MEDIUM,
+                _pr_finding("PR-006", pr, f"PR {pr.label} merged {minutes:.1f} min after creation", Severity.MEDIUM,
                             f"'{pr.title}' went from creation to merge in {minutes:.1f} minutes.",
                             "Check that the change received a real review.", minutes_open=round(minutes, 1))
             )
@@ -187,7 +194,8 @@ def quick_merges(snap: Snapshot, ctx) -> Outcome:
     "Sensitive files changed with weak review",
     CAT,
     description="Merged PRs touching pipelines, build scripts, dependency manifests, CODEOWNERS or git attributes with fewer than two independent approvals.",
-    recommendation="Add required reviewers (security/platform team) for sensitive paths via path-filtered 'Automatically included reviewers' policies.",
+    recommendation="Add required reviewers (security/platform team) for sensitive paths: path-filtered 'Automatically included reviewers' "
+                   "policies (Azure DevOps) or CODEOWNERS with 'Require review from Code Owners' (GitHub).",
     severity=Severity.MEDIUM,
     requires=("prs",),
 )
@@ -204,7 +212,7 @@ def sensitive_weak_review(snap: Snapshot, ctx) -> Outcome:
             continue
         sev = Severity.HIGH if not independent else Severity.MEDIUM
         findings.append(
-            _pr_finding("PR-007", pr, f"PR !{pr.id} changed sensitive files with {len(independent)} independent approval(s)", sev,
+            _pr_finding("PR-007", pr, f"PR {pr.label} changed sensitive files with {len(independent)} independent approval(s)", sev,
                         f"'{pr.title}' modified {len(sensitive)} security-sensitive file(s).",
                         "Have the owning team review these changes.", sensitive_files=", ".join(sensitive[:10]))
         )
@@ -227,7 +235,7 @@ def abandoned_but_merged(snap: Snapshot, ctx) -> Outcome:
             continue
         if pr.source_commit in snap.default_reachable:
             findings.append(
-                _pr_finding("PR-008", pr, f"Abandoned PR !{pr.id} content reached the default branch", Severity.MEDIUM,
+                _pr_finding("PR-008", pr, f"Abandoned PR {pr.label} content reached the default branch", Severity.MEDIUM,
                             f"'{pr.title}' was abandoned, but its commit {short(pr.source_commit)} is part of {snap.default_branch}.",
                             "Confirm the code was reviewed through another route.", source_commit=short(pr.source_commit))
             )
@@ -250,7 +258,7 @@ def long_running(snap: Snapshot, ctx) -> Outcome:
             continue
         age = (snap.now - pr.created).days
         if age > 30:
-            items.append(f"!{pr.id} '{pr.title}' by {pr.author} - {age} days")
+            items.append(f"{pr.label} '{pr.title}' by {pr.author} - {age} days")
     if not items:
         return Outcome(summary="No active pull requests older than 30 days.")
     f = aggregate("PR-009", f"{len(items)} pull requests open > 30 days", Severity.LOW, CAT, items,

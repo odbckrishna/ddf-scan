@@ -101,7 +101,7 @@ def test_batch_status_progress():
 def demo_app(tmp_path, monkeypatch):
     scores = {"payments-api": 12, "ledger-service": 64, "web-portal": 88, "docs-site": 100, "infra-pipelines": 97}
 
-    def fake_build_demo(base_dir=None, repo="payments-api", project="Payments", profile=None):
+    def fake_build_demo(base_dir=None, repo="payments-api", project="Payments", profile=None, platform="azure"):
         ref = RepoRef(url=repo_url_for("acme-demo", project, repo), clone_url="", host="dev.azure.com",
                       provider="local", repository=repo, organization="acme-demo", project=project)
         return ref, None, None

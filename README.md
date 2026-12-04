@@ -4,23 +4,23 @@
 
 ## Problem statement
 
-**Scan Azure DevOps for WFX Loot threats.** The "wfx" CI secret-stealer campaign (precursor wave from 24 Oct 2026, main wave from 10 Nov 2026, first seen in GitHub Actions) plants payload code in repositories and pipelines, runs it with the pipeline's secrets and sends the loot out through HTTP servers, Telegram, pipeline artifacts, caches and run summaries. It then hides its tracks with throwaway branches, probe pull requests, commits reverted within seconds and deleted runs. Teams need to know, for each repository, whether they were hit, which secrets were exposed and which accounts to treat as compromised, without running anything risky and without sending their code to a third party.
+**Scan Azure DevOps and GitHub for WFX Loot threats.** The "wfx" CI secret-stealer campaign (precursor wave from 24 Oct 2026, main wave from 10 Nov 2026, first seen in GitHub Actions) plants payload code in repositories and pipelines, runs it with the pipeline's secrets and sends the loot out through HTTP servers, Telegram, pipeline artifacts, caches and run summaries. It then hides its tracks with throwaway branches, probe pull requests, commits reverted within seconds and deleted runs. Teams need to know, for each repository, whether they were hit, which secrets were exposed and which accounts to treat as compromised, without running anything risky and without sending their code to a third party.
 
 ## Summary
 
-DDF-Paw scans your Azure Repos for WFX Loot threats. It reads every branch, tag, commit and file version (deleted ones included), every pull request with its description and comments, the push log, branch policies and the audit log, and matches them against the campaign's indicators: payload files and strings, C2 and Telegram channels, campaign branch names, probe pull requests, commit messages and watch-list words such as `nnps`. General secret, code and review-hygiene checks run alongside. The result is a scored report, per repository or across many, that shows where the campaign touched, who was involved and what to rotate. DDF-Paw is read-only and runs on your machine with no AI calls; the bundled `wfx-loot` command extends the hunt to pipeline runs, logs, artifacts and cloud persistence.
+DDF-Paw scans your Azure Repos and GitHub repositories for WFX Loot threats. It reads every branch, tag, commit and file version (deleted ones included), every pull request with its description and comments, the push log (GitHub: the activity log), branch policies (GitHub: branch protection and rulesets) and the audit log, and matches them against the campaign's indicators: payload files and strings, C2 and Telegram channels, campaign branch names, probe pull requests, commit messages and watch-list words such as `nnps`. General secret, code and review-hygiene checks run alongside. The result is a scored report, per repository or across many, that shows where the campaign touched, who was involved and what to rotate. DDF-Paw is read-only and runs on your machine with no AI calls; the bundled `wfx-loot` command extends the hunt to pipeline runs, logs, artifacts and cloud persistence.
 
 In five points, DDF-Paw:
 
-1. **Scans the way you work.** Browse your Azure DevOps organization, paste a repository URL or give a local folder. Scan one repository or many at once, either as a deep scan of the whole history or as a faster date-range scan.
+1. **Scans the way you work, on Azure DevOps or GitHub.** Pick the platform on the home screen, then browse your organization, paste a repository URL or give a local folder. Scan one repository or many at once, either as a deep scan of the whole history or as a faster date-range scan.
 2. **Reconstructs what happened in each repository.** It reads every branch and tag (deleted ones too), every pull request, the push log, branch policies and the audit log. That catches bypassed or self-approved reviews, force pushes, direct commits and tampered tags.
 3. **Searches every version of every file.** It looks for secrets such as cloud keys, tokens and private keys (never stored, only redacted), exfiltration code, reverse shells, miners, obfuscated payloads and supply-chain traps, including in files deleted long ago.
 4. **Hunts the "wfx" CI secret-stealer campaign.** It finds payload files and strings, C2 and Telegram channels, campaign branch names, probe pull requests, PR comments, commit messages and watch-list words such as `nnps`. The bundled `wfx-loot` command adds pipeline runs, artifacts, logs and cloud persistence.
 5. **Gives you a scored report to review and share.** You get a grade, charts and top anomalies, a checklist where reviewers mark each result **Right ✓** or **Wrong ✗**, a consolidated report across repositories, CSV and JSON exports, and a pass/fail gate for pipelines.
 
-Everything runs locally, with no AI or LLM calls, and nothing in your repositories or Azure DevOps is changed. Network traffic goes only to Microsoft Entra sign-in and Azure DevOps (the repository host, its audit log and organization discovery).
+Everything runs locally, with no AI or LLM calls, and nothing in your repositories, Azure DevOps or GitHub is changed. Network traffic goes only to the platform you scan: Microsoft Entra sign-in and Azure DevOps, or GitHub (github.com and api.github.com).
 
-**Jump to:** [Problem statement](#problem-statement) · [Summary](#summary) · [Quick start](#quick-start) · [All checks](#all-checks) · [wfx-loot](#wfx-loot-campaign-scanner-for-azure-devops) · [FAQ](#faq) · [Configuration](#configuration)
+**Jump to:** [Problem statement](#problem-statement) · [Summary](#summary) · [Quick start](#quick-start) · [GitHub](#connecting-to-github) · [All checks](#all-checks) · [wfx-loot](#wfx-loot-campaign-scanner-for-azure-devops) · [FAQ](#faq) · [Configuration](#configuration)
 
 ---
 
@@ -30,7 +30,10 @@ Everything runs locally, with no AI or LLM calls, and nothing in your repositori
 uv run ddf-paw                 # web UI on http://localhost:8080
 uv run ddf-paw serve --allow-local   # also scan folders on this computer (listens on 127.0.0.1 only)
 uv run ddf-paw demo --serve    # optional: scan a fictitious organization (5 synthetic repos), then open the UI with it browsable
+uv run ddf-paw demo --platform github --serve   # the same demo as a GitHub organization
 ```
+
+The home screen has a **Platform** dropdown: **Azure DevOps** or **GitHub**. Both run the same 51 checks on the same kind of report; the dropdown chooses which service DDF-Paw browses and signs in to. A pasted URL is recognized either way.
 
 ### Connecting to Azure DevOps
 
@@ -64,6 +67,45 @@ Azure DevOps enforces the signed-in user's existing organization and project per
 
 For remote deployments, serve the UI over HTTPS and register that HTTPS callback URI; the default HTTP callback is intended for local use only.
 
+### Connecting to GitHub
+
+Without a sign-in, DDF-Paw clones public GitHub repositories and runs the *Git* checks, but GitHub's GraphQL API (pull requests, reviews and comments) needs one. Choose **GitHub** in the Platform dropdown, then sign in one of these ways. None of them needs a personal access token.
+
+**On your own computer: your GitHub CLI sign-in (no setup).**
+
+```bash
+gh auth login                          # once; opens the browser - two-factor and SAML single sign-on included
+uv run ddf-paw serve --github-cli      # combine with --azure-cli and --allow-local as needed
+```
+
+The top bar shows *GitHub · your-login* when it works. DDF-Paw asks `gh auth token` for the token when it needs one, keeps it in memory only and asks again every 10 minutes, so `gh auth logout` takes effect. Every request acts as you, so `--github-cli` listens on `127.0.0.1` only (`DDF_GITHUB_CLI=1` turns it on without the switch).
+
+**For a shared server: Sign in with GitHub in the browser.** Each user signs in with their own GitHub account through the OAuth device flow:
+
+1. Create an OAuth app (GitHub → Settings → Developer settings → OAuth Apps; for an organization, under the organization's settings). Any homepage and callback URL will do; the device flow does not use the callback.
+2. Tick **Enable Device Flow**. No client secret is needed.
+3. Start DDF-Paw with `DDF_GITHUB_CLIENT_ID=<client id>`.
+
+**Sign in with GitHub** shows a code and opens github.com/login/device, where you enter it. The token goes back to your browser tab, which keeps it in memory only and sends it with its own requests, like the Microsoft sign-in. Default scopes are `repo read:org` (`DDF_GITHUB_SCOPES`). Add `read:audit_log` if you want the audit-log checks; that also needs an organization owner on GitHub Enterprise Cloud.
+
+**Command line and CI.** `ddf-paw scan https://github.com/{owner}/{repo}` uses `GITHUB_TOKEN` or `GH_TOKEN` if set (in GitHub Actions, the job's `GITHUB_TOKEN` with `contents: read` and `pull-requests: read`), else the GitHub CLI's sign-in, else Sign in with GitHub when `DDF_GITHUB_CLIENT_ID` is set. Use `--no-login` for git-only scans of public repositories.
+
+If an organization enforces SAML single sign-on, authorize your sign-in for it (GitHub tells you the address, and DDF-Paw repeats it). Each platform's token goes only to that platform: an Azure DevOps token is never sent to GitHub, and the reverse.
+
+**How GitHub data feeds the checks.** The same checks run on both platforms; GitHub's data is translated into the same model:
+
+| Checks | Azure DevOps source | GitHub source |
+|---|---|---|
+| PR-001 to PR-009, BR-010 | Pull requests, reviewer votes | Pull requests (GraphQL). A reviewer's latest decisive review counts: *Approved* = approve, *Changes requested* = reject. Requested reviewers and teams are listed with no vote |
+| PR-002 | "Override branch policies" on completion | `protected_branch.policy_override` in the organization audit log at merge time (N/A without the audit log) |
+| BR-002 to BR-005, WFX-011, WFX-014 | Push log | Repository activity log: branch creations and deletions, pushes, force pushes, merges |
+| PU-001 | Merge commits of completed PRs | Merge commits, plus the commits GitHub created for squash and rebase merges |
+| PO-001 to PO-006 | Branch policies | Branch protection (needs admin rights to read) and rulesets: required reviews, last-push approval, stale-review dismissal, required status checks, conversation resolution, signed commits |
+| AU-001 | Project audit log | Organization audit log, filtered to the repository (GitHub Enterprise Cloud) |
+| WFX-016 | PR descriptions and comment threads | PR descriptions, conversation comments, review bodies and review-thread comments, each linked to its comment on GitHub |
+
+Pull requests are shown as `#123` on GitHub and `!123` on Azure DevOps.
+
 ### Deep scan or date range
 
 Under the mode tabs, choose how far back a scan looks. The choice applies to single repositories, multi-repository scans and local git repositories:
@@ -72,7 +114,7 @@ Under the mode tabs, choose how far back a scan looks. The choice applies to sin
 * **Date range**: only activity from the **From** date onwards, until the **To** date (default: today, "till date"). Much faster on long histories:
   * Every commit is still listed, because branch and merge analysis needs the whole graph. Per-file changes are read only for commits authored or committed in the range.
   * Only file versions added by those commits are content-scanned. Unchanged older files are skipped, so a secret committed before the range is not reported.
-  * Pull requests created or closed in the range, and pushes and audit events in the range, are requested from Azure DevOps.
+  * Pull requests created or closed in the range, and pushes and audit events in the range, are requested from Azure DevOps or GitHub. (GitHub returns pull requests updated in the range, which includes all created or closed in it.)
   * Findings dated outside the range are dropped. A check's summary says how many were hidden.
   * Current-state checks (branch policies, stale or unprotected branches) still describe the repository as it is now.
 
@@ -80,9 +122,10 @@ The report header shows the mode, e.g. *Date range · 1 Nov 2026 – till date*.
 
 ### Scanning several repositories
 
-The home screen has three modes:
+Under the **Platform** dropdown, the home screen has three modes:
 
 * **Browse Azure DevOps**: Organization → Projects (checkbox dropdown) → Repositories (checkbox dropdown, grouped by project, with search and select-all). Empty or disabled repositories are shown but cannot be selected.
+* **Browse GitHub** (Platform: GitHub): Owner (you and your organizations, or any owner name you type) → Repositories (checkbox dropdown with search and select-all). Disabled and empty repositories are shown but cannot be selected; archived repositories and forks are labelled and can be scanned.
 * **Paste a repository URL**: a single repository.
 * **Local folder**: the full path of a folder on the machine running DDF-Paw (see below).
 
@@ -113,7 +156,7 @@ Verdicts are stored per repository scan, so a note made in the consolidated view
 ```bash
 docker compose up --build       # or:
 docker build -t ddf-paw .
-docker run -p 8080:8080 -e DDF_AZURE_CLIENT_ID -e DDF_AZURE_TENANT_ID -e DDF_AZURE_REDIRECT_URI -v ddf-data:/data ddf-paw
+docker run -p 8080:8080 -e DDF_AZURE_CLIENT_ID -e DDF_AZURE_TENANT_ID -e DDF_AZURE_REDIRECT_URI -e DDF_GITHUB_CLIENT_ID -v ddf-data:/data ddf-paw
 ```
 
 The image runs `uv run ddf-paw` as a non-root user with `UV_NO_SYNC=1` / `UV_OFFLINE=1`, so nothing is resolved or downloaded at runtime. The compose file also makes the root filesystem read-only and drops all capabilities.
@@ -131,11 +174,12 @@ Then enter `/scan/<folder>` in **Local folder**. Git refuses to read a repositor
 ```bash
 uv run ddf-paw scan https://dev.azure.com/org/project/_git/repo --json report.json --fail-on high
 uv run ddf-paw scan https://dev.azure.com/org/project/_git/repo --since 2026-11-01   # date range, till date
+uv run ddf-paw scan https://github.com/owner/repo --json report.json --fail-on high
 uv run ddf-paw scan C:\code\my-repo --since 2026-11-01 --until 2026-11-30
 uv run ddf-paw checks          # list all validations
 ```
 
-For Azure Repos, the CLI opens Microsoft sign-in automatically; use `--no-login` for public-only scans. In pipelines, map `$(System.AccessToken)` to `SYSTEM_ACCESSTOKEN` instead.
+For Azure Repos, the CLI opens Microsoft sign-in automatically; use `--no-login` for public-only scans. In pipelines, map `$(System.AccessToken)` to `SYSTEM_ACCESSTOKEN` instead. For GitHub, see [Connecting to GitHub](#connecting-to-github).
 
 `--fail-on` exits with code 2 when any finding is at or above that severity, so you can use the scan as a pipeline gate.
 
@@ -148,7 +192,8 @@ For Azure Repos, the CLI opens Microsoft sign-in automatically; use `--no-login`
 | Azure DevOps Services | `https://dev.azure.com/{org}/{project}/_git/{repo}` (also `https://{org}@dev.azure.com/...`, deep links to files or PRs) |
 | Legacy host | `https://{org}.visualstudio.com/[DefaultCollection/]{project}/_git/{repo}` |
 | Azure DevOps Server (on-prem) | `https://{server}/[tfs/]{collection}/{project}/_git/{repo}` (add the host to `DDF_ALLOWED_HOSTS` and set `DDF_ALLOW_PRIVATE_HOSTS=1`) |
-| Any HTTPS git remote | GitHub, GitLab, Bitbucket: git-only analysis |
+| GitHub | `https://github.com/{owner}/{repo}` (also `.git` clone URLs and deep links to files, branches or PRs) |
+| Any other HTTPS git remote | GitLab, Bitbucket and others: git-only analysis |
 
 Only `https://` is accepted; `ssh://`, `git://`, `http://` and `file://` are rejected. Local paths are accepted only when local folders are turned on (see *Scanning a local folder*).
 
@@ -161,9 +206,9 @@ DDF-Paw runs **51 checks**: 35 core checks plus the 16 checks of the **WFX Loot*
 * **Fail**: at least one finding of medium severity or higher.
 * **Warn**: only low-severity findings.
 * **Pass**: nothing found.
-* **N/A** (not evaluated): the data the check needs was not available, for example the Azure DevOps API for a GitHub repository or a plain local folder. The report says what was missing; a missing input never counts as a pass.
+* **N/A** (not evaluated): the data the check needs was not available, for example pull requests for a GitLab repository or a plain local folder, or GitHub's audit log outside Enterprise Cloud. The report says what was missing; a missing input never counts as a pass.
 
-The **Needs** column says what a check reads. *Git* checks work on any repository. *Pull requests*, *Push log*, *Policies* and *Audit log* come from the Azure DevOps API, so they need a sign-in.
+The **Needs** column says what a check reads. *Git* checks work on any repository. *Pull requests*, *Push log*, *Policies* and *Audit log* come from the Azure DevOps or GitHub API, so they need a sign-in (see [How GitHub data feeds the checks](#connecting-to-github)).
 
 ### Branches
 
@@ -185,7 +230,7 @@ The **Needs** column says what a check reads. *Git* checks work on any repositor
 | ID | Check | What it looks for | Needs |
 |---|---|---|---|
 | PR-001 | Pull request inventory | Every PR's status, author, reviewers and votes, merge strategy and completion options | Pull requests |
-| PR-002 | Branch policies bypassed | PRs completed with "Override branch policies and enable merge" | Pull requests |
+| PR-002 | Branch policies bypassed | PRs completed with "Override branch policies and enable merge" (GitHub: an admin bypass of branch protection or a ruleset) | Pull requests (GitHub: audit log) |
 | PR-003 | Self-approved PRs | The only approving vote came from the author | Pull requests |
 | PR-004 | Merged without any approval | No approving vote at all | Pull requests |
 | PR-005 | Merged despite a rejection | A reviewer's vote was "Rejected" at completion | Pull requests |
@@ -223,7 +268,7 @@ The **Needs** column says what a check reads. *Git* checks work on any repositor
 | PO-004 | Rejections block; two reviewers | A "Rejected" vote blocks completion, and at least two approvers are required | Policies |
 | PO-005 | Build validation | A blocking build validation policy on pull requests | Policies |
 | PO-006 | Supporting policies | Comments resolved before merge, linked work items, commit-author e-mail validation | Policies |
-| AU-001 | Audit trail | Bypassed or removed policies, repository deletion and permission changes in the project | Audit log ("Read audit log" permission) |
+| AU-001 | Audit trail | Bypassed or removed policies, repository deletion and permission changes in the project (GitHub: protection and ruleset changes, visibility, collaborator, key and token events for the repository) | Audit log ("Read audit log" permission; GitHub Enterprise Cloud with `read:audit_log`) |
 
 ### Threat pack: WFX Loot
 
@@ -354,11 +399,11 @@ The output folder must be writable by uid 10001.
 
 ### Safety and privacy
 
-**Does DDF-Paw change anything in my repositories or in Azure DevOps?**
-No. Repositories are copied as a bare mirror into DDF-Paw's own data folder, and the copy is deleted after the scan unless `DDF_KEEP_CLONES=1`. Azure DevOps is only read, with GET requests, and local folders are only read. wfx-loot refuses any other request method in code.
+**Does DDF-Paw change anything in my repositories, in Azure DevOps or in GitHub?**
+No. Repositories are copied as a bare mirror into DDF-Paw's own data folder, and the copy is deleted after the scan unless `DDF_KEEP_CLONES=1`. Azure DevOps is only read, with GET requests. GitHub is only read too: GET requests plus GraphQL queries, and the client refuses GraphQL mutations in code. Local folders are only read. wfx-loot refuses any other request method in code.
 
 **Does my code or data leave the machine? Is AI used?**
-No AI, LLM or analytics service is called. Network traffic goes only to Microsoft Entra sign-in and the Azure DevOps hosts of the repositories you scan, plus the npm registry when you run `wfx-loot` with `--registry-lookups`. The UI loads nothing from CDNs.
+No AI, LLM or analytics service is called. Network traffic goes only to Microsoft Entra sign-in and the Azure DevOps hosts of the repositories you scan, or to github.com and api.github.com for GitHub, plus the npm registry when you run `wfx-loot` with `--registry-lookups`. The UI loads nothing from CDNs.
 
 **Are secrets stored in the report?**
 No. A secret finding keeps only a redacted preview (`AKIA…[20 chars]`) and a fingerprint; wfx-loot shows at most the first and last 4 characters. A quoted PR comment stops at the matched indicator, because what follows a loot marker may be stolen secrets.
@@ -368,11 +413,14 @@ No. A secret finding keeps only a redacted preview (`AKIA…[20 chars]`) and a f
 **I'm signed in to dev.azure.com in my browser. Why does DDF-Paw only see public projects?**
 DDF-Paw is a different site and cannot reuse that browser session. On your own computer, run `az login` and then `uv run ddf-paw serve --azure-cli`. On a shared server, set up Microsoft sign-in (`DDF_AZURE_CLIENT_ID`). See [Connecting to Azure DevOps](#connecting-to-azure-devops).
 
+**I'm signed in to github.com in my browser. Why does DDF-Paw not see my pull requests?**
+For the same reason: it cannot reuse that session. Run `gh auth login` and then `uv run ddf-paw serve --github-cli`, or set up Sign in with GitHub (`DDF_GITHUB_CLIENT_ID`). See [Connecting to GitHub](#connecting-to-github).
+
 **Do I need a personal access token (PAT)?**
-No. DDF-Paw uses your Microsoft Entra sign-in, the Azure CLI's sign-in, or in Azure Pipelines the pipeline's `SYSTEM_ACCESSTOKEN`. Tokens are kept in memory only.
+No. DDF-Paw uses your Microsoft Entra sign-in, the Azure CLI's sign-in, or in Azure Pipelines the pipeline's `SYSTEM_ACCESSTOKEN`. For GitHub it uses the GitHub CLI's sign-in, Sign in with GitHub, or in CI `GITHUB_TOKEN`. Tokens are kept in memory only.
 
 **What permissions does my account need?**
-Read access to code covers most checks: repositories, pull requests, pushes and branch policies. AU-001 also needs the *Read audit log* permission, and wfx-loot's pipeline items need read access to builds, pipelines and the Library. Azure DevOps applies your own permissions. Anything you cannot read is reported as *not evaluated* with the reason, never as a pass.
+Read access to code covers most checks: repositories, pull requests, pushes and branch policies. AU-001 also needs the *Read audit log* permission, and wfx-loot's pipeline items need read access to builds, pipelines and the Library. Azure DevOps applies your own permissions. On GitHub, read access to the repository covers pull requests, comments, the activity log and rulesets; classic branch protection can only be read with admin rights, and the audit log needs an organization owner on GitHub Enterprise Cloud. Anything you cannot read is reported as *not evaluated* with the reason, never as a pass.
 
 ### Scanning
 
@@ -380,10 +428,10 @@ Read access to code covers most checks: repositories, pull requests, pushes and 
 Run a deep scan first: it covers the whole history and gives you a baseline. Use a date range for faster follow-up scans or to focus on an incident window; for the wfx campaign, start at 24 Oct 2026. A date range does not report a secret committed before its start date. Current-state checks such as branch policies are evaluated either way.
 
 **Can I scan several repositories at once?**
-Yes. In *Browse Azure DevOps*, pick an organization, then projects and repositories. You get one report per repository plus a consolidated report with a check × repository matrix.
+Yes. In *Browse Azure DevOps*, pick an organization, then projects and repositories; in *Browse GitHub*, pick an owner, then repositories. You get one report per repository plus a consolidated report with a check × repository matrix.
 
 **Can I scan GitHub, Azure DevOps Server or a folder on my computer?**
-Yes. Any HTTPS git remote gets the *Git* checks; pull request, push log, policy and audit checks need Azure DevOps. For Azure DevOps Server, paste the repository URL, add the host to `DDF_ALLOWED_HOSTS` and set `DDF_ALLOW_PRIVATE_HOSTS=1`. For folders on the DDF-Paw machine, start it with `--allow-local`.
+Yes. GitHub gets every check once you sign in (see [Connecting to GitHub](#connecting-to-github)). Any other HTTPS git remote, such as GitLab or Bitbucket, gets the *Git* checks. For Azure DevOps Server, paste the repository URL, add the host to `DDF_ALLOWED_HOSTS` and set `DDF_ALLOW_PRIVATE_HOSTS=1`. For folders on the DDF-Paw machine, start it with `--allow-local`.
 
 **How long does a scan take?**
 From seconds for a small repository to many minutes for a long history; most of the time goes into cloning and reading file versions. Budgets such as `DDF_MAX_COMMITS`, `DDF_MAX_PRS`, `DDF_MAX_PR_THREADS` and `DDF_MAX_SCAN_BYTES` cap the work, and anything they leave out is listed in the report's coverage notes. A date-range scan is much faster.
@@ -440,7 +488,12 @@ In `DDF_DATA_DIR` (default `.ddf_data`): a SQLite database with reports and verd
 | `DDF_AZURE_REDIRECT_URI` | `http://localhost:8080/` | Registered SPA redirect URI for the web UI |
 | `DDF_AZURE_CLI` | `0` | Use the Azure CLI sign-in (`az login`) of the account running DDF-Paw (same as `serve --azure-cli`) |
 | `SYSTEM_ACCESSTOKEN` | — | Optional Azure Pipelines OAuth job token for CLI scans |
-| `DDF_GIT_TOKEN` / `DDF_GIT_USERNAME` | — / `x-access-token` | Credentials for non-Azure hosts |
+| `DDF_GITHUB_CLIENT_ID` | — | Client ID of a GitHub OAuth app with Device Flow enabled, for Sign in with GitHub in the browser and the CLI |
+| `DDF_GITHUB_SCOPES` | `repo read:org` | Scopes requested by Sign in with GitHub (add `read:audit_log` for the audit-log checks) |
+| `DDF_GITHUB_CLI` | `0` | Use the GitHub CLI sign-in (`gh auth login`) of the account running DDF-Paw (same as `serve --github-cli`) |
+| `DDF_GITHUB_ORGS` | — | Comma-separated GitHub owners offered in the browser. When set, **only** these can be browsed or batch-scanned. When unset, your account and its organizations are listed. |
+| `GITHUB_TOKEN` / `GH_TOKEN` | — | GitHub token for CLI scans (for example the GitHub Actions job token) |
+| `DDF_GIT_TOKEN` / `DDF_GIT_USERNAME` | — / `x-access-token` | Credentials for other hosts (GitLab, Bitbucket); for GitHub, used to clone only when there is no GitHub sign-in |
 | `DDF_ALLOWED_HOSTS` | `dev.azure.com,*.visualstudio.com,github.com,gitlab.com,bitbucket.org` | Host allow-list (SSRF guard) |
 | `DDF_ALLOW_PRIVATE_HOSTS` | `0` | Allow hosts resolving to private IPs (on-prem servers) |
 | `DDF_ALLOW_LOCAL` | `0` | Enable the home screen's **Local folder** (same as `serve --allow-local`) |
@@ -449,7 +502,7 @@ In `DDF_DATA_DIR` (default `.ddf_data`): a SQLite database with reports and verd
 | `DDF_DATA_DIR` | `.ddf_data` | SQLite database and temporary clones |
 | `DDF_BASIC_AUTH` | — | `user:password` to protect the UI and API |
 | `DDF_AZURE_ORGS` | — | Comma-separated organizations offered in the browser. When set, **only** these can be browsed or batch-scanned. When unset, organizations are discovered from the signed-in user. |
-| `DDF_DEMO` | `0` | Adds the fictitious `acme-demo` organization (synthetic repositories, no network) to the browser |
+| `DDF_DEMO` | `0` | Adds the fictitious `acme-demo` organization (synthetic repositories, no network) to the Azure DevOps and GitHub browsers |
 | `DDF_THREAT_PACKS` | `wfx_loot` | Enabled threat packs |
 | `DDF_STALE_DAYS` | `90` | Stale-branch threshold |
 | `DDF_BRANCH_PREFIXES` | `feature/,bugfix/,hotfix/,release/,users/,...` | Naming convention |
@@ -464,9 +517,10 @@ In `DDF_DATA_DIR` (default `.ddf_data`): a SQLite database with reports and verd
 
 ## Security design
 
-* **No AI services or analytics.** Outbound traffic is limited to Microsoft Entra sign-in/token refresh and the Azure DevOps hosts needed for the scan. The UI loads no CDN assets.
-* **Browsing is constrained.** Organization names are validated, project and repository names are URL-encoded, and requests go only to `dev.azure.com`. Repository URLs for batch scans are built by the server, never taken from the browser.
-* **Hardened clone.** A bare fetch of `refs/heads/*` and `refs/tags/*` only, with no checkout. Hooks, filters, LFS smudge, credential helpers and the system and global git config are all disabled, and only HTTPS is allowed. The short-lived Entra access token is passed as a Bearer HTTP header through environment config, never on the command line, and is scrubbed from error messages.
+* **No AI services or analytics.** Outbound traffic is limited to Microsoft Entra sign-in/token refresh and the Azure DevOps hosts needed for the scan, or github.com and api.github.com for GitHub. The UI loads no CDN assets.
+* **Browsing is constrained.** Organization names are validated, project and repository names are URL-encoded, and requests go only to `dev.azure.com` or `api.github.com` (GitHub paging links and redirects that point anywhere else are not followed). Repository URLs for batch scans are built by the server, never taken from the browser.
+* **GitHub is read-only in code.** Only GET requests and GraphQL queries are sent; a query containing a mutation or subscription is refused before it leaves the machine. The Sign in with GitHub device code stays on the server under a random handle, and the resulting token goes only to the browser that signed in.
+* **Hardened clone.** A bare fetch of `refs/heads/*` and `refs/tags/*` only, with no checkout. Hooks, filters, LFS smudge, credential helpers and the system and global git config are all disabled, and only HTTPS is allowed. The short-lived Entra access token (or, for GitHub, the GitHub token as a Basic `x-access-token` header) is passed as an HTTP header through environment config, never on the command line, and is scrubbed from error messages.
 * **SSRF guard.** A host allow-list plus a block on private, loopback and link-local addresses.
 * **Secrets are never stored.** Findings keep a redacted preview (`AKIA…[20 chars]`) and a SHA-256 fingerprint.
 * **Web hardening.** Strict CSP (`default-src 'self'`, no inline script), `X-Frame-Options: DENY` and `nosniff`. All repository-supplied text is rendered as text, never HTML. CSV export is protected against formula injection. Basic auth is optional.
@@ -484,7 +538,10 @@ In `DDF_DATA_DIR` (default `.ddf_data`): a SQLite database with reports and verd
 | `GET` | `/api/azure/orgs` | organizations (configured, discovered from the signed-in user, or demo) |
 | `GET` | `/api/azure/projects?org=` | projects of an organization (cached for 5 minutes; `&refresh=1` to reload) |
 | `GET` | `/api/azure/repos?org=&project=A&project=B` | repositories of the selected projects (all projects if none are given) |
-| `POST` | `/api/batches` `{"org": "...", "repos": [{"project": "...", "name": "..."}]}` | scan several repositories → `{"id", "scan_ids"}` |
+| `POST` | `/api/batches` `{"org": "...", "repos": [{"project": "...", "name": "..."}]}` | scan several repositories → `{"id", "scan_ids"}`. For GitHub: `{"platform": "github", "org": "<owner>", "repos": [{"name": "..."}]}` |
+| `GET` | `/api/github/owners` | GitHub owners: you and your organizations (or `DDF_GITHUB_ORGS`, or demo) |
+| `GET` | `/api/github/repos?owner=` | repositories of a GitHub owner (cached for 5 minutes; `&refresh=1` to reload) |
+| `POST` | `/api/github/device` · `/api/github/device/{handle}` | start Sign in with GitHub (returns the code to enter) · poll it until it returns the token |
 | `GET` | `/api/batches` · `/api/batches/{id}` | consolidated reports · status and progress of one |
 | `GET` | `/api/batches/{id}/report` | consolidated report (repositories, totals, check matrix, findings, threats, notes) |
 | `GET` | `/api/batches/{id}/checklist.csv` · `/report.json` | exports |
@@ -501,7 +558,9 @@ uv run pytest            # URL parsing, rules, full pipeline on the synthetic re
 
 ## Limitations
 
-* Pull-request, push-log, policy and audit data are available for Azure DevOps only. Other hosts get git-only analysis.
-* The repository browser lists Azure DevOps Services (`dev.azure.com`) organizations. For Azure DevOps Server (on-premises), paste repository URLs.
+* Pull-request, push-log, policy and audit data are available for Azure DevOps and GitHub (github.com). Other hosts, including GitHub Enterprise Server, get git-only analysis.
+* On GitHub, PR-002 and AU-001 need the organization audit log (GitHub Enterprise Cloud, organization owner, `read:audit_log`), and classic branch protection can only be read with admin rights; rulesets are read with read access. Without them those checks are *not evaluated*. The activity log covers the repository's recent pushes as GitHub retains them.
+* The repository browser lists Azure DevOps Services (`dev.azure.com`) organizations and GitHub owners. For Azure DevOps Server (on-premises), paste repository URLs.
+* `wfx-loot`'s pipeline, Library and service-connection checks are for Azure DevOps. For GitHub repositories, the campaign's traces in files, branches, pull requests, comments and commits are covered by DDF-Paw's WFX-015 and WFX-016.
 * The Azure DevOps push log shows deletions and force pushes. Commits that were deleted and garbage-collected cannot be content-scanned. For short-lived deleted branches, the files changed in the tip commit are fetched through the API where the server still retains them.
 * Pattern-based detection produces some false positives by design. The checklist's Right/Wrong verdicts exist to record that triage.

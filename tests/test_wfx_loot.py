@@ -732,7 +732,7 @@ def test_ddf_paw_pack_uses_campaign_iocs(tmp_path):
     pre = git["Campaign commit message 'chore: add ci helper' (install-hook variant)"]
     assert pre["severity"] == "high" and pre["location"] == f"commit {info['precursor']}"
     row16 = next(c for c in rep["checklist"] if c["id"] == "WFX-016")
-    assert row16["status"] == "fail" and "not checked (no Azure DevOps API access)" in row16["summary"]
+    assert row16["status"] == "fail" and "not checked (no Azure DevOps or GitHub API access)" in row16["summary"]
     blob = json.dumps(rep)
     assert fx.BOT_TOKEN not in blob and fx.BOT_TOKEN.split(":")[1] not in blob  # snippets are masked
     clean_rep = run_scan(str(tmp_path / "clean"), settings)

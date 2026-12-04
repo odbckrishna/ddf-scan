@@ -38,8 +38,19 @@ def test_credentials_are_stripped():
 
 def test_generic_github():
     ref = parse_repo_url("https://github.com/owner/repo/tree/main/src", S, check_host=False)
-    assert ref.provider == "generic"
+    assert ref.provider == "github"
     assert ref.clone_url == "https://github.com/owner/repo.git"
+    assert ref.url == "https://github.com/owner/repo"
+    assert (ref.organization, ref.repository, ref.display_name) == ("owner", "repo", "owner/repo")
+    assert ref.api_base == "https://api.github.com"
+
+
+def test_github_rejects_bad_names_and_other_hosts():
+    assert parse_repo_url("https://gitlab.com/owner/repo", S, check_host=False).provider == "generic"
+    with pytest.raises(ValueError):
+        parse_repo_url("https://github.com/-bad/repo", S, check_host=False)
+    with pytest.raises(ValueError):
+        parse_repo_url("https://github.com/owner/..", S, check_host=False)
 
 
 @pytest.mark.parametrize(

@@ -53,6 +53,12 @@ class Settings:
     # Use the Azure CLI's sign-in (`az login`) of the account running DDF-Paw for every request that
     # has no browser sign-in. Off by default: every web user would act as that account.
     azure_cli: bool = False
+    # GitHub: the browser's "Sign in with GitHub" (device flow of an OAuth app whose client ID is set
+    # here), or the GitHub CLI's sign-in (`gh auth login`) of the account running DDF-Paw.
+    github_client_id: str | None = None
+    github_scopes: str = "repo read:org"
+    github_token: str | None = None
+    github_cli: bool = False
     git_token: str | None = None
     git_username: str = "x-access-token"
 
@@ -85,7 +91,10 @@ class Settings:
     # Azure DevOps organizations offered in the home-screen browser. When set, only these
     # organizations can be browsed and batch-scanned; when empty, they are discovered from SSO.
     azure_orgs: list[str] = field(default_factory=list)
-    # Demo mode: adds the fictitious "acme-demo" organization (synthetic repositories, no network).
+    # GitHub organizations or users offered in the home-screen browser (same rules as azure_orgs).
+    github_orgs: list[str] = field(default_factory=list)
+    # Demo mode: adds the fictitious "acme-demo" organization on Azure DevOps and on GitHub (synthetic
+    # repositories, no network).
     demo: bool = False
 
     # Detection.
@@ -102,6 +111,9 @@ class Settings:
             azure_tenant_id=_env("DDF_AZURE_TENANT_ID", "organizations") or "organizations",
             azure_redirect_uri=_env("DDF_AZURE_REDIRECT_URI"),
             azure_cli=_env_bool("DDF_AZURE_CLI"),
+            github_client_id=_env("DDF_GITHUB_CLIENT_ID"),
+            github_scopes=_env("DDF_GITHUB_SCOPES", "repo read:org") or "repo read:org",
+            github_cli=_env_bool("DDF_GITHUB_CLI"),
             git_token=_env("DDF_GIT_TOKEN"),
             git_username=_env("DDF_GIT_USERNAME", "x-access-token") or "x-access-token",
             allowed_hosts=[h.lower() for h in _env_list("DDF_ALLOWED_HOSTS", DEFAULT_ALLOWED_HOSTS)],
@@ -124,6 +136,7 @@ class Settings:
             workers=max(1, _env_int("DDF_WORKERS", 2)),
             basic_auth=_env("DDF_BASIC_AUTH"),
             azure_orgs=_env_list("DDF_AZURE_ORGS", ""),
+            github_orgs=_env_list("DDF_GITHUB_ORGS", ""),
             demo=_env_bool("DDF_DEMO"),
             enabled_threat_packs=_env_list("DDF_THREAT_PACKS", "wfx_loot"),
             branch_prefixes=_env_list("DDF_BRANCH_PREFIXES", DEFAULT_BRANCH_PREFIXES),

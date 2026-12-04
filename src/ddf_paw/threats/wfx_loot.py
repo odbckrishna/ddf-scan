@@ -348,7 +348,7 @@ def _excerpt(text: str, start: int, end: int) -> str:
 def _branch_findings(snap: Snapshot) -> list[Finding]:
     seen: dict[str, dict] = {}
 
-    def note(name: str, source: str, when, actor: str | None, sha: str | None = None, pr: int | None = None) -> None:
+    def note(name: str, source: str, when, actor: str | None, sha: str | None = None, pr: str | None = None) -> None:
         name = (name or "").removeprefix("refs/heads/")
         pattern = _IOC.branch_match(name)
         words = _IOC.keyword_hits(name)
@@ -377,7 +377,7 @@ def _branch_findings(snap: Snapshot) -> list[Finding]:
             note(u.ref, f"push log ({u.kind})", u.time, u.actor, u.old if u.kind == "delete" else u.new)
     for pr in snap.pull_requests:
         if pr.source.startswith("refs/heads/"):
-            note(pr.source, "pull request source", pr.created, pr.author, pr.source_commit, pr.id)
+            note(pr.source, "pull request source", pr.created, pr.author, pr.source_commit, pr.label)
 
     out = []
     for name, e in sorted(seen.items()):
@@ -385,7 +385,7 @@ def _branch_findings(snap: Snapshot) -> list[Finding]:
         ordinary = bool(pattern) and bool(_ORDINARY_CHORE.fullmatch(name))
         sevs = [Severity.MEDIUM if ordinary else Severity.HIGH] if pattern else []
         sevs += [Severity(h.severity) for h in e["words"]]
-        prs = ", ".join(f"!{n}" for n in e["prs"][:8])
+        prs = ", ".join(e["prs"][:8])
         when = (f" First seen {fmt_dt(e['first'])}, last {fmt_dt(e['last'])}." if e["first"] and e["first"] != e["last"]
                 else f" Seen {fmt_dt(e['first'])}." if e["first"] else "")
         what = [f"matches the wfx campaign branch pattern {pattern}"] if pattern else []
@@ -419,10 +419,10 @@ def _text_finding(pr: PullRequest, text: str, where: str, actor: str | None, whe
     labels = [h.label for h in hits]
     return Finding(
         check_id="WFX-016",
-        title=f"PR !{pr.id} {where}: {labels[0]}" + (f" (+{len(labels) - 1} more)" if len(labels) > 1 else ""),
+        title=f"PR {pr.label} {where}: {labels[0]}" + (f" (+{len(labels) - 1} more)" if len(labels) > 1 else ""),
         severity=sev,
         category=CAT,
-        description=f"The {where} of pull request !{pr.id} '{short_text(pr.title)}' by {actor or 'unknown'} ({fmt_dt(when)}) "
+        description=f"The {where} of pull request {pr.label} '{short_text(pr.title)}' by {actor or 'unknown'} ({fmt_dt(when)}) "
         f"contains: {'; '.join(labels[:8])}.",
         location=location,
         actor=actor,
@@ -442,7 +442,7 @@ def short_text(value: str, limit: int = 70) -> str:
 def _pr_findings(snap: Snapshot) -> list[Finding]:
     out = []
     for pr in snap.pull_requests:
-        location = pr.url or f"pull request !{pr.id}"
+        location = pr.url or f"pull request {pr.label}"
         src = pr.source.removeprefix("refs/heads/") or "?"
         reason = _IOC.probe_pr_reason({"title": pr.title, "description": pr.description})
         probe_file = next((f for f in pr.files or [] if f.lower().lstrip("/") in _IOC.probe_files), None)
@@ -450,7 +450,7 @@ def _pr_findings(snap: Snapshot) -> list[Finding]:
             reason = reason or f"file {probe_file}"
             out.append(Finding(
                 check_id="WFX-016",
-                title=f"Probe pull request !{pr.id}: '{short_text(pr.title)}'",
+                title=f"Probe pull request {pr.label}: '{short_text(pr.title)}'",
                 severity=Severity.HIGH,
                 category=CAT,
                 description=f"Campaign probe pull request ({reason}), opened by {pr.author or 'unknown'} from '{src}' on {fmt_dt(pr.created)}, "
@@ -472,7 +472,7 @@ def _pr_findings(snap: Snapshot) -> list[Finding]:
             if n >= _MAX_COMMENT_FINDINGS:
                 break
             where = f"comment on {c.path}" if c.path else "comment"
-            loc = f"{pr.url}?discussionId={c.thread_id}" if pr.url else f"pull request !{pr.id}, thread {c.thread_id}"
+            loc = c.url or (f"{pr.url}?discussionId={c.thread_id}" if pr.url else f"pull request {pr.label}, thread {c.thread_id}")
             f = _text_finding(pr, c.text, where, c.author, c.when or pr.created, loc)
             if f:
                 out.append(f)
@@ -605,7 +605,7 @@ def _keyword_commit_findings(snap: Snapshot) -> tuple[list[Finding], int]:
     "WFX-016",
     "'wfx' campaign git activity: branches, pull requests, comments, commits",
     CAT,
-    description="The git and Azure DevOps footprint of the wfx campaign: branch names wfx-docs, chore/xxxxxxxx and ci-check-nnnn (live, deleted, "
+    description="The git, Azure DevOps and GitHub footprint of the wfx campaign: branch names wfx-docs, chore/xxxxxxxx and ci-check-nnnn (live, deleted, "
                 "in the push log or as pull-request source branches); the probe pull request ('docs: dependency audit notes', its description or "
                 "docs/wfx-audit.md); campaign indicators in pull-request descriptions and comments (loot marker, C2, Telegram, payload files, "
                 "wfx-loot-<run id> artifacts, wfx-ci-* federated credentials); the campaign's exact commit subjects with the payload -> "
@@ -626,7 +626,7 @@ def wfx_git_activity(snap: Snapshot, ctx) -> Outcome:
     summary = ("Found " + ", ".join(parts) + ".") if parts else ("No campaign branch names, probe pull requests, comment indicators, "
                                                                  "commit subjects or watch-list words.")
     if not snap.has("prs"):
-        summary += " Pull requests and their comments were not checked (no Azure DevOps API access)."
+        summary += f" Pull requests and their comments were not checked (no {snap.platform_name} API access)."
     elif not snap.has("pr_threads"):
         summary += " Pull request comments were not read."
     return Outcome(findings=findings, summary=summary)

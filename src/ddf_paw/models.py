@@ -198,6 +198,7 @@ class PrComment:
     text: str
     kind: str = "text"  # text | system | codeChange
     path: str | None = None  # file the thread is attached to
+    url: str | None = None  # link to the comment, when the platform has one (GitHub)
 
 
 @dataclass
@@ -235,6 +236,11 @@ class PullRequest:
     flags: list[str] = field(default_factory=list)
     description: str = ""
     comments: list[PrComment] | None = None  # None: the threads were not read
+    prefix: str = "!"  # how the platform writes a pull request number: Azure DevOps !12, GitHub #12
+
+    @property
+    def label(self) -> str:
+        return f"{self.prefix}{self.id}"
 
     @property
     def approvers(self) -> list[Reviewer]:
@@ -343,6 +349,7 @@ def _aware(value: datetime) -> datetime:
 class Snapshot:
     repo: "RepoRef"
     window: ScanWindow | None = None  # None: deep scan of the whole history
+    platform: str | None = None  # "azure" | "github": whose API supplied pull requests, pushes and policies
     now: datetime = field(default_factory=utcnow)
     default_branch: str | None = None
     head_sha: str | None = None
@@ -356,6 +363,9 @@ class Snapshot:
     tags: list[dict[str, Any]] = field(default_factory=list)
     deleted_branches: list[DeletedBranch] = field(default_factory=list)
     pull_requests: list[PullRequest] = field(default_factory=list)
+    # Commits that reached the default branch through a pull request other than its merge commit
+    # (GitHub rebase merges re-create every commit of the pull request).
+    pr_landed: set[str] = field(default_factory=set)
     ref_updates: list[RefUpdate] = field(default_factory=list)
     policies: list[Policy] = field(default_factory=list)
     audit: list[AuditEvent] = field(default_factory=list)
@@ -366,6 +376,11 @@ class Snapshot:
 
     def has(self, *caps: str) -> bool:
         return all(c in self.capabilities for c in caps)
+
+    @property
+    def platform_name(self) -> str:
+        """The platform whose API is (or would be) read, for messages."""
+        return {"github": "GitHub", "azure": "Azure DevOps"}.get(self.platform or "", "Azure DevOps or GitHub")
 
     def in_window(self, commit: Commit) -> bool:
         """True in a deep scan; in a date-range scan, whether the commit was authored or committed in it."""
