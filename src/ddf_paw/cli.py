@@ -40,6 +40,9 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.add_argument("--fail-on", choices=[s.value for s in SEVERITY_ORDER], default=None,
                         help="Exit with code 2 if any finding is at or above this severity (CI gate).")
     p_scan.add_argument("--no-login", action="store_true", help="do not open Microsoft sign-in; use public-project access only")
+    p_scan.add_argument("--since", metavar="YYYY-MM-DD",
+                        help="Date-range scan (faster): only activity from this date onwards. Default: deep scan of the whole history.")
+    p_scan.add_argument("--until", metavar="YYYY-MM-DD", help="End of the date range (default: now). Needs --since.")
 
     p_demo = sub.add_parser(
         "demo",
@@ -67,7 +70,12 @@ def main(argv: list[str] | None = None) -> int:
         return _serve(settings, host, getattr(args, "port", None))
     if args.cmd == "scan":
         settings.allow_local = True  # the command line already runs as the folder's user
-        return _scan(settings, args.url, args.json_out, args.fail_on, args.no_login)
+        try:
+            window = _window(args.since, args.until)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        return _scan(settings, args.url, args.json_out, args.fail_on, args.no_login, window)
     if args.cmd == "demo":
         code = _demo(settings)
         if code == 0 and args.serve:
@@ -132,7 +140,34 @@ def _print_report(report: dict) -> None:
     print()
 
 
-def _scan(settings: Settings, url: str, json_out: str | None, fail_on: str | None, no_login: bool = False) -> int:
+def _window(since: str | None, until: str | None):
+    """--since/--until as local calendar days: from the start of `since` to the end of `until` (or now)."""
+    from datetime import datetime, timedelta
+
+    from ddf_paw.models import ScanWindow
+
+    if since is None:
+        if until is not None:
+            raise ValueError("--until needs --since")
+        return None
+
+    def day(value: str, flag: str) -> datetime:
+        try:
+            return datetime.strptime(value, "%Y-%m-%d").astimezone()  # local midnight
+        except ValueError:
+            raise ValueError(f"{flag} must be a date like 2026-11-01") from None
+
+    start, now = day(since, "--since"), datetime.now().astimezone()
+    if start > now:
+        raise ValueError("--since is in the future")
+    end = day(until, "--until") + timedelta(days=1) - timedelta(microseconds=1) if until else None
+    if end is None or end >= now:
+        return ScanWindow(start, now, True)
+    return ScanWindow(start, end, False)
+
+
+def _scan(settings: Settings, url: str, json_out: str | None, fail_on: str | None, no_login: bool = False,
+          window=None) -> int:
     from ddf_paw.engine import run_scan
     from ddf_paw.repo_url import RepoUrlError, parse_repo_url
 
@@ -157,7 +192,7 @@ def _scan(settings: Settings, url: str, json_out: str | None, fail_on: str | Non
                         print(f"error: {exc} (Or set DDF_AZURE_CLIENT_ID for Microsoft sign-in, or use --no-login for public projects.)",
                               file=sys.stderr)
                         return 1
-        report = run_scan(url, settings, progress=progress)
+        report = run_scan(url, settings, progress=progress, window=window)
     except RepoUrlError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

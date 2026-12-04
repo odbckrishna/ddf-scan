@@ -57,7 +57,10 @@ def scan_content(
     max_scan_bytes: int,
     branch_trees: dict[str, dict[str, str]],
     progress: Callable[[float, str], None] | None = None,
+    window_only: bool = False,
 ) -> None:
+    """window_only: a date-range scan - only file versions added by commits in the range (the only
+    commits whose file changes were read), not the rest of the current tree."""
     # 1. earliest introduction of every blob (commit, path)
     first_seen: dict[str, tuple[str, str]] = {}
     for sha in reversed(snap.commit_order):
@@ -71,7 +74,7 @@ def scan_content(
 
     default_tree = branch_trees.get(snap.default_branch or "", {})
     for blob, path in default_tree.items():
-        if not is_binary_path(path):
+        if not is_binary_path(path) and not window_only:
             first_seen.setdefault(blob, ("", path))
 
     presence: dict[str, list[str]] = {}

@@ -129,6 +129,7 @@ def consolidate(
                     "totals": rep.get("totals", {}),
                     "default_branch": (rep.get("repo") or {}).get("default_branch"),
                     "scanned_at": rep.get("scanned_at"),
+                    "scan": rep.get("scan") or {"mode": "deep"},
                     "duration_s": rep.get("duration_s"),
                     "checks_summary": rep.get("checks_summary", {}),
                     "failing": [c["id"] for c in checklist if c["status"] == "fail"],
@@ -336,6 +337,8 @@ def consolidate(
         "tool": {"name": "ddf-paw", "version": __version__},
         "batch": {"id": batch["id"], "name": batch["name"], "org": batch.get("org"), "created_at": batch["created_at"], **state},
         "repos": repos,
+        # Every scan of a batch shares one mode: deep, or the same date range.
+        "scan": next((r["scan"] for r in repos if r.get("scan")), {"mode": "deep"}),
         "score": score_block,
         "totals": {k: totals.get(k, 0) for k in SEVERITIES},
         "checks": check_rows,

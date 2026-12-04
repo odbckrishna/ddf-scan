@@ -106,7 +106,7 @@ def demo_app(tmp_path, monkeypatch):
                       provider="local", repository=repo, organization="acme-demo", project=project)
         return ref, None, None
 
-    def fake_run_scan(target, settings, progress=None, azure_client=None, scan_id=None):
+    def fake_run_scan(target, settings, progress=None, azure_client=None, scan_id=None, window=None):
         name = target.repository
         f = [finding("F-9", "WFX-001", "critical", "wfx_loot")] if name == "payments-api" else []
         rep = fake_report(name, target.project, scores[name], {"BR-002": "fail" if f else "pass", "WFX-001": "fail" if f else "pass"}, f)
@@ -245,7 +245,7 @@ def test_microsoft_sso_token_is_forwarded_per_request(tmp_path, monkeypatch):
 
     monkeypatch.setattr(server_mod, "AzureCatalog", FakeCatalog)
 
-    def fake_run_scan(url, settings, progress=None, azure_client=None, scan_id=None):
+    def fake_run_scan(url, settings, progress=None, azure_client=None, scan_id=None, window=None):
         scan_tokens.append(settings.azure_token)
         report = fake_report("svc", "Core", 100, {"BR-002": "pass"}, [])
         report["repo"]["url"] = url

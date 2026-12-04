@@ -436,13 +436,13 @@ class DemoAzureClient:
     def refs(self) -> list[dict]:
         return [{"name": ref, "creator": _ident(who), "isLocked": False} for ref, who in self.b.creators.items()]
 
-    def pull_requests(self, limit: int) -> list[dict]:
+    def pull_requests(self, limit: int, since=None, until=None, time_range: str = "created") -> list[dict]:
         return sorted(self.b.prs, key=lambda p: -p["pullRequestId"])[:limit]
 
     def pull_request(self, pr_id: int) -> dict:
         return next(p for p in self.b.prs if p["pullRequestId"] == pr_id)
 
-    def pushes(self, limit: int) -> list[dict]:
+    def pushes(self, limit: int, since=None, until=None) -> list[dict]:
         return sorted(self.b.pushes, key=lambda p: -p["pushId"])[:limit]
 
     def commit_changes(self, sha: str) -> list[str]:
@@ -477,7 +477,7 @@ class DemoAzureClient:
             self._policy(5, "Commit author email validation", branch=False, authorEmailPatterns=[f"*@{DOMAIN}"]),
         ]
 
-    def audit_log(self) -> list[dict]:
+    def audit_log(self, since=None, until=None) -> list[dict]:
         now, project = self.b.now, self.b.project
         created = {"actionId": "Git.RepositoryCreated", "area": "Git", "projectName": project,
                    "actorDisplayName": "Priya Natarajan", "timestamp": _iso(now - timedelta(days=self.b.weeks * 7 + 8)),

@@ -16,6 +16,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timezone
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, Callable
@@ -33,6 +34,7 @@ from ddf_paw.config import Settings
 from ddf_paw.consolidate import batch_summary, consolidate
 from ddf_paw.demo import DEMO_ORG, DemoCatalog, demo_lookup
 from ddf_paw.engine import run_scan
+from ddf_paw.models import ScanWindow
 from ddf_paw.registry import CHECKS, THREAT_PACKS, load_all
 from ddf_paw.repo_url import RepoRef, RepoUrlError, parse_local_folder, parse_repo_url, validate_host
 from ddf_paw.store import Store
@@ -49,7 +51,14 @@ CSP = (
 )
 
 
-class ScanRequest(BaseModel):
+class ScanOptions(BaseModel):
+    """Leave both out for a deep scan. With `since` (and optionally `until`, default now): a date-range scan."""
+
+    since: datetime | None = None
+    until: datetime | None = None
+
+
+class ScanRequest(ScanOptions):
     url: str | None = Field(None, max_length=2048)
     path: str | None = Field(None, max_length=4096)  # a folder on this server (DDF_ALLOW_LOCAL)
 
@@ -64,13 +73,38 @@ class BatchRepo(BaseModel):
     name: str = Field(..., min_length=1, max_length=256)
 
 
-class BatchRequest(BaseModel):
+class BatchRequest(ScanOptions):
     org: str = Field(..., min_length=1, max_length=50)
     repos: list[BatchRepo] = Field(..., min_length=1, max_length=100)
     name: str | None = Field(None, max_length=120)
 
 
 CATALOG_TTL = 300  # seconds an organization/project/repository listing is reused
+
+
+def scan_window(opts: ScanOptions) -> ScanWindow | None:
+    """The request's date range, or None for a deep scan. Raises HTTP 400 for an impossible range."""
+    if opts.since is None:
+        if opts.until is not None:
+            raise HTTPException(status_code=400, detail="Choose a start date for the date range.")
+        return None
+    since = opts.since if opts.since.tzinfo else opts.since.replace(tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc).astimezone(since.tzinfo)
+    if since > now:
+        raise HTTPException(status_code=400, detail="The start date is in the future.")
+    until, until_now = opts.until, opts.until is None
+    if until is not None:
+        until = until if until.tzinfo else until.replace(tzinfo=timezone.utc)
+        if until >= now:
+            until, until_now = None, True
+    try:
+        return ScanWindow(since, until or now, until_now)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def window_key(window: ScanWindow | None) -> str:
+    return "deep" if window is None else f"{window.since.isoformat()}|{'now' if window.until_now else window.until.isoformat()}"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -102,18 +136,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
         return response
 
-    def execute(scan_id: str, url: str | RepoRef, token: str | None = None) -> None:
+    modes: dict[str, str] = {}  # scan id -> window_key, so a running scan is reused only for the same mode
+
+    def execute(scan_id: str, url: str | RepoRef, token: str | None = None, window: ScanWindow | None = None) -> None:
         def sink(stage: str, progress: float, message: str) -> None:
             store.progress(scan_id, stage, progress, message)
 
         try:
-            report = run_scan(url, replace(settings, azure_token=token), progress=sink, scan_id=scan_id)
+            report = run_scan(url, replace(settings, azure_token=token), progress=sink, scan_id=scan_id, window=window)
             store.finish(scan_id, report)
         except Exception as exc:  # surface every failure to the UI
             log.exception("scan %s failed", scan_id)
             store.fail(scan_id, str(exc) or exc.__class__.__name__)
 
-    def execute_demo(scan_id: str, project: str, repo: str) -> None:
+    def execute_demo(scan_id: str, project: str, repo: str, window: ScanWindow | None = None) -> None:
         """Demo mode: scan a synthetic repository of the fictitious organization (no network)."""
         from ddf_paw.demo import build_demo, cleanup_demo
 
@@ -125,7 +161,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             sink("clone", 0.01, "Generating the synthetic demo repository")
             settings.work_dir.mkdir(parents=True, exist_ok=True)
             ref, client, path = build_demo(settings.work_dir, repo=repo, project=project)
-            report = run_scan(ref, settings, progress=sink, azure_client=client, scan_id=scan_id)
+            report = run_scan(ref, settings, progress=sink, azure_client=client, scan_id=scan_id, window=window)
             report["repo"]["provider"] = "azure"
             report["repo"]["demo"] = True
             store.finish(scan_id, report)
@@ -327,6 +363,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/batches", status_code=202)
     def create_batch(body: BatchRequest, request: Request):
+        window = scan_window(body)
         token, _ = signed_in_token(request)
         org = check_org(body.org)
         demo = is_demo_org(org)
@@ -366,9 +403,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store.create_batch(batch_id, name, org, scan_ids)
         for sid, t in zip(scan_ids, targets):
             if t["demo"]:
-                pool.submit(execute_demo, sid, *t["demo"])
+                pool.submit(execute_demo, sid, *t["demo"], window)
             else:
-                pool.submit(execute, sid, t["url"], token)
+                pool.submit(execute, sid, t["url"], token, window)
         return {"id": batch_id, "scan_ids": scan_ids, "name": name}
 
     @app.get("/api/batches")
@@ -450,8 +487,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/scans", status_code=202)
     def create_scan(body: ScanRequest, request: Request):
+        window = scan_window(body)
         if body.path is not None:
-            return create_local_scan(body.path)
+            return create_local_scan(body.path, window)
         if not body.url:
             raise HTTPException(status_code=400, detail="Enter a repository URL.")
         token, _ = signed_in_token(request)
@@ -469,31 +507,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 project, name, _ = found
                 scan_id = uuid.uuid4().hex[:12]
                 store.create(scan_id, repo_url_for(DEMO_ORG, project, name), f"{DEMO_ORG}/{project}/{name}", "azure")
-                pool.submit(execute_demo, scan_id, project, name)
+                pool.submit(execute_demo, scan_id, project, name, window)
                 return {"id": scan_id, "reused": False, "warning": None}
         try:
             ref = parse_repo_url(body.url, settings)
         except RepoUrlError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         for s in store.list(50):
-            if s["url"] == ref.url and s["status"] in {"queued", "running"}:
+            if s["url"] == ref.url and s["status"] in {"queued", "running"} and modes.get(s["id"]) == window_key(window):
                 return {"id": s["id"], "reused": True}
         scan_id = uuid.uuid4().hex[:12]
         store.create(scan_id, ref.url, ref.display_name, ref.provider)
-        pool.submit(execute, scan_id, body.url, token)
+        modes[scan_id] = window_key(window)
+        pool.submit(execute, scan_id, body.url, token, window)
         return {"id": scan_id, "reused": False, "warning": "Credentials in the URL were ignored." if ref.credentials_stripped else None}
 
-    def create_local_scan(raw: str) -> dict:
+    def create_local_scan(raw: str, window: ScanWindow | None) -> dict:
         try:
             ref = parse_local_folder(raw, settings)
         except RepoUrlError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         for s in store.list(50):
-            if s["url"] == ref.url and s["status"] in {"queued", "running"}:
+            if s["url"] == ref.url and s["status"] in {"queued", "running"} and modes.get(s["id"]) == window_key(window):
                 return {"id": s["id"], "reused": True}
         scan_id = uuid.uuid4().hex[:12]
         store.create(scan_id, ref.url, ref.display_name, ref.provider)
-        pool.submit(execute, scan_id, ref)
+        modes[scan_id] = window_key(window)
+        pool.submit(execute, scan_id, ref, None, window)
         return {"id": scan_id, "reused": False, "warning": None}
 
     @app.get("/api/scans/{scan_id}")

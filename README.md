@@ -56,6 +56,20 @@ Azure DevOps enforces the signed-in user's existing organization and project per
 
 For remote deployments, serve the UI over HTTPS and register that HTTPS callback URI; the default HTTP callback is intended for local use only.
 
+### Deep scan or date range
+
+Under the mode tabs, choose how far back a scan looks. The choice applies to single repositories, multi-repository scans and local git repositories:
+
+* **Deep scan** (default): the whole history. Every branch, every commit and every file version ever committed, plus all pull requests, pushes and audit events.
+* **Date range**: only activity from the **From** date onwards, until the **To** date (default: today, "till date"). Much faster on long histories:
+  * Every commit is still listed, because branch and merge analysis needs the whole graph. Per-file changes are read only for commits authored or committed in the range.
+  * Only file versions added by those commits are content-scanned. Unchanged older files are skipped, so a secret committed before the range is not reported.
+  * Pull requests created or closed in the range, and pushes and audit events in the range, are requested from Azure DevOps.
+  * Findings dated outside the range are dropped. A check's summary says how many were hidden.
+  * Current-state checks (branch policies, stale or unprotected branches) still describe the repository as it is now.
+
+The report header shows the mode, e.g. *Date range · 1 Nov 2026 – till date*. **Re-scan** repeats it; a "till date" range ends at the time of the re-scan. A plain (non-git) folder has no history, so it is always scanned in full.
+
 ### Scanning several repositories
 
 The home screen has three modes:
@@ -108,6 +122,8 @@ Then enter `/scan/<folder>` in **Local folder**. Git refuses to read a repositor
 
 ```bash
 uv run ddf-paw scan https://dev.azure.com/org/project/_git/repo --json report.json --fail-on high
+uv run ddf-paw scan https://dev.azure.com/org/project/_git/repo --since 2026-11-01   # date range, till date
+uv run ddf-paw scan C:\code\my-repo --since 2026-11-01 --until 2026-11-30
 uv run ddf-paw checks          # list all validations
 ```
 
@@ -307,7 +323,7 @@ The output folder must be writable by uid 10001.
 
 | Method | Path | |
 |---|---|---|
-| `POST` | `/api/scans` `{"url": "..."}` or `{"path": "..."}` | start a scan of a repository URL or a local folder → `{"id"}` |
+| `POST` | `/api/scans` `{"url": "..."}` or `{"path": "..."}` | start a scan of a repository URL or a local folder → `{"id"}`. Add `"since"` (and optionally `"until"`, ISO dates or timestamps) for a date-range scan; leave both out for a deep scan. `POST /api/batches` takes the same two fields. |
 | `GET` | `/api/scans?standalone=1` | recent scans (`standalone` hides scans that belong to a consolidated report) |
 | `GET` | `/api/scans/{id}` | status, progress, report, verdicts |
 | `PUT` | `/api/scans/{id}/verdicts/{item}` `{"verdict": "right" \| "wrong" \| null, "note": "..."}` | checklist decision |

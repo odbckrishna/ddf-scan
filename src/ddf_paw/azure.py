@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime, timezone
 from typing import Any, Iterator
 from urllib.parse import quote
 
@@ -157,21 +158,27 @@ class AzureDevOpsClient(_AzureHttp):
     def refs(self, limit: int = 20000) -> list[dict]:
         return list(self._paged_token(f"{self.repo_url}/refs", {"filter": "heads/", "$top": 1000}, limit))
 
-    def pull_requests(self, limit: int) -> list[dict]:
-        return list(self._paged_skip(f"{self.repo_url}/pullrequests", {"searchCriteria.status": "all"}, limit))
+    def pull_requests(self, limit: int, since: datetime | None = None, until: datetime | None = None,
+                      time_range: str = "created") -> list[dict]:
+        params: dict[str, Any] = {"searchCriteria.status": "all"}
+        if since is not None:
+            params["searchCriteria.minTime"] = _iso(since)
+            params["searchCriteria.queryTimeRangeType"] = time_range  # created | closed
+        if until is not None:
+            params["searchCriteria.maxTime"] = _iso(until)
+        return list(self._paged_skip(f"{self.repo_url}/pullrequests", params, limit))
 
     def pull_request(self, pr_id: int) -> dict:
         data, _ = self._get(f"{self.repo_url}/pullrequests/{pr_id}")
         return data
 
-    def pushes(self, limit: int) -> list[dict]:
-        return list(
-            self._paged_skip(
-                f"{self.repo_url}/pushes",
-                {"searchCriteria.includeRefUpdates": "true"},
-                limit,
-            )
-        )
+    def pushes(self, limit: int, since: datetime | None = None, until: datetime | None = None) -> list[dict]:
+        params: dict[str, Any] = {"searchCriteria.includeRefUpdates": "true"}
+        if since is not None:
+            params["searchCriteria.fromDate"] = _iso(since)
+        if until is not None:
+            params["searchCriteria.toDate"] = _iso(until)
+        return list(self._paged_skip(f"{self.repo_url}/pushes", params, limit))
 
     def commit_changes(self, sha: str) -> list[str]:
         data, _ = self._get(f"{self.repo_url}/commits/{sha}/changes", {"top": 500})
@@ -188,7 +195,7 @@ class AzureDevOpsClient(_AzureHttp):
     def policies(self, limit: int = 2000) -> list[dict]:
         return list(self._paged_token(f"{self.project_url}/_apis/policy/configurations", {"$top": 500}, limit))
 
-    def audit_log(self, limit: int = 3000) -> list[dict]:
+    def audit_log(self, limit: int = 3000, since: datetime | None = None, until: datetime | None = None) -> list[dict]:
         if self.ref.host != "dev.azure.com" or not self.ref.organization:
             raise AzureApiError("Audit log is only available for Azure DevOps Services organizations.")
         url = f"https://auditservice.dev.azure.com/{self.ref.api_base.rsplit('/', 1)[-1]}/_apis/audit/auditlog"
@@ -196,6 +203,10 @@ class AzureDevOpsClient(_AzureHttp):
         token = None
         while len(entries) < limit:
             params: dict[str, Any] = {"batchSize": 500, "api-version": "7.1-preview.1"}
+            if since is not None:
+                params["startTime"] = _iso(since)
+            if until is not None:
+                params["endTime"] = _iso(until)
             if token:
                 params["continuationToken"] = token
             data, _ = self._get(url, params)
@@ -205,6 +216,12 @@ class AzureDevOpsClient(_AzureHttp):
             if not token or not batch or not data.get("hasMore", False):
                 break
         return entries[:limit]
+
+
+def _iso(value: datetime) -> str:
+    """UTC timestamp for Azure DevOps query parameters."""
+    value = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # ---------------------------------------------------------------------------- catalog

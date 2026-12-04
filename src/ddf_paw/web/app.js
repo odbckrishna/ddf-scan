@@ -82,6 +82,7 @@
     eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
     chevDown: "M6 9l6 6 6-6",
     layers: "M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5",
+    calendar: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
     folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
     note: "M4 4h16v12H9l-5 4z",
     building: "M3 21h18M5 21V7l7-4 7 4v14M9 9h1M14 9h1M9 13h1M14 13h1M9 17h1M14 17h1",
@@ -418,6 +419,7 @@
         h("p", { class: "tagline" }, "Sniffing out anomalies in your data"),
         h("p", { class: "lede" }, ledes[mode]),
         tabs,
+        scanModeBar(),
         panels[mode](),
       ),
       h("section", { class: "caps" }, caps.map(([ic, title, text], i) => h("div", { class: "cap card" + (i === 5 ? " threat" : "") }, h("div", { class: "cap-icon" }, icon(ic)), h("div", {}, h("h3", {}, title), h("p", {}, text))))),
@@ -457,7 +459,7 @@
         btn.disabled = true;
         put(btn, icon("refresh"), "Starting…");
         try {
-          const res = await api("/api/scans", { method: "POST", body: JSON.stringify({ url }) });
+          const res = await api("/api/scans", { method: "POST", body: JSON.stringify({ url, ...scanBody() }) });
           if (res.warning) toast(res.warning);
           state.tab = "overview";
           location.hash = "#/scan/" + res.id;
@@ -473,6 +475,91 @@
       h("div", { class: "form-hint" }, "Formats:", EXAMPLES.map((ex) => h("button", { type: "button", class: "chip-btn", onclick: () => { input.value = ex; input.focus(); } }, ex)))];
   }
 
+  // ------------------------------------------------------------------ scan mode: deep scan or date range
+  // Deep scan: the whole history. Date range: only activity from the start date onwards (faster).
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const todayStr = () => ymd(new Date());
+
+  // "2026-11-01" -> "2026-11-01T00:00:00+05:30": the start (or end) of that day in the browser's time zone.
+  function localIso(day, endOfDay) {
+    const [y, m, d] = day.split("-").map(Number);
+    const at = endOfDay ? new Date(y, m - 1, d, 23, 59, 59, 999) : new Date(y, m - 1, d);
+    const off = -at.getTimezoneOffset();
+    const pad = (v) => String(Math.floor(Math.abs(v))).padStart(2, "0");
+    return `${day}T${endOfDay ? "23:59:59.999" : "00:00:00"}${off >= 0 ? "+" : "-"}${pad(off / 60)}:${pad(off % 60)}`;
+  }
+
+  function scanOpts() {
+    if (!state.scanOpts) {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem("ddf-depth") || "null"); } catch (_) { /* ignore */ }
+      const monthAgo = new Date();
+      monthAgo.setDate(monthAgo.getDate() - 30);
+      const from = saved && /^\d{4}-\d{2}-\d{2}$/.test(saved.from || "") ? saved.from : ymd(monthAgo);
+      state.scanOpts = { mode: saved && saved.mode === "range" ? "range" : "deep", from, to: "" };
+    }
+    return state.scanOpts;
+  }
+  function saveScanOpts() {
+    const o = scanOpts();
+    try { localStorage.setItem("ddf-depth", JSON.stringify({ mode: o.mode, from: o.from })); } catch (_) { /* ignore */ }
+  }
+
+  // Request fields for the chosen mode. Throws a message for the form when the range is incomplete.
+  function scanBody() {
+    const o = scanOpts();
+    if (o.mode !== "range") return {};
+    const today = todayStr();
+    if (!o.from) throw new Error("Choose the start date of the date range.");
+    if (o.from > today) throw new Error("The start date is in the future.");
+    const to = o.to && o.to < today ? o.to : "";  // empty: till now
+    if (to && to < o.from) throw new Error("The end date is before the start date.");
+    return to ? { since: localIso(o.from), until: localIso(to, true) } : { since: localIso(o.from) };
+  }
+
+  // The same mode again, for Re-scan: a range that ran "till date" moves its end to now.
+  function scanBodyFrom(scan) {
+    if (!scan || scan.mode !== "range" || !scan.since) return {};
+    return scan.until_now || !scan.until ? { since: scan.since } : { since: scan.since, until: scan.until };
+  }
+
+  const fmtDay = (iso) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  function scanModeTag(scan) {
+    if (!scan || scan.mode !== "range") return h("span", { class: "tag", title: "Whole history: every branch, commit and file version" }, icon("layers"), "Deep scan");
+    return h("span", { class: "tag", title: "Only activity in this date range was analysed" }, icon("calendar"),
+      `Date range · ${fmtDay(scan.since)} – ${scan.until_now ? "till date" : fmtDay(scan.until)}`);
+  }
+
+  function scanModeBar() {
+    const o = scanOpts();
+    const bar = h("div", { class: "scan-mode" });
+    const paint = () => {
+      const today = todayStr();
+      const seg = h("div", { class: "seg", role: "radiogroup", "aria-label": "Scan depth" },
+        [["deep", "Deep scan", "layers"], ["range", "Date range", "calendar"]].map(([key, label, ic]) => h("button", {
+          type: "button", role: "radio", "aria-checked": String(o.mode === key),
+          onclick: () => { if (o.mode === key) return; o.mode = key; saveScanOpts(); paint(); },
+        }, icon(ic), label)));
+      const dates = o.mode === "range" ? h("div", { class: "dates" },
+        h("label", {}, "From", h("input", {
+          type: "date", value: o.from, max: today, required: true, "aria-label": "Start date",
+          onchange: (e) => { o.from = e.target.value; saveScanOpts(); paint(); },
+        })),
+        h("label", {}, "To", h("input", {
+          type: "date", value: o.to || today, min: o.from || null, max: today, "aria-label": "End date (today: till date)",
+          onchange: (e) => { o.to = e.target.value && e.target.value < todayStr() ? e.target.value : ""; paint(); },
+        })),
+        !o.to ? h("span", { class: "faint" }, "till date") : h("button", { type: "button", class: "link-btn", onclick: () => { o.to = ""; paint(); } }, "Till date"),
+      ) : null;
+      const hint = o.mode === "range"
+        ? "Faster: only activity from the start date onwards is analysed: commits, the files they changed, pull requests, pushes and audit events. Policies and branches are still checked as they are now."
+        : "Most thorough: every branch, every commit and every file version ever committed, plus all pull requests and pushes.";
+      put(bar, h("div", { class: "scan-mode-row" }, seg, dates), h("div", { class: "scan-mode-hint" }, hint));
+    };
+    paint();
+    return bar;
+  }
+
   // A folder on the machine running DDF-Paw (server setting DDF_ALLOW_LOCAL / `serve --allow-local`).
   const LOCAL_RECENT = "ddf-local-recent";
   function recentFolders() {
@@ -484,7 +571,7 @@
   }
 
   async function scanFolder(path) {
-    const res = await api("/api/scans", { method: "POST", body: JSON.stringify({ path }) });
+    const res = await api("/api/scans", { method: "POST", body: JSON.stringify({ path, ...scanBody() }) });
     rememberFolder(path);
     if (res.warning) toast(res.warning);
     state.tab = "overview";
@@ -839,11 +926,11 @@
       put(go, icon("refresh"), "Starting…");
       try {
         if (sel.length === 1) {
-          const res = await api("/api/scans", { method: "POST", body: JSON.stringify({ url: sel[0].scan_url }) });
+          const res = await api("/api/scans", { method: "POST", body: JSON.stringify({ url: sel[0].scan_url, ...scanBody() }) });
           state.tab = "overview";
           location.hash = "#/scan/" + res.id;
         } else {
-          const res = await api("/api/batches", { method: "POST", body: JSON.stringify({ org: B.org, repos: sel.map((r) => ({ project: r.project, name: r.name })) }) });
+          const res = await api("/api/batches", { method: "POST", body: JSON.stringify({ org: B.org, repos: sel.map((r) => ({ project: r.project, name: r.name })), ...scanBody() }) });
           state.btab = "overview";
           location.hash = "#/batch/" + res.id;
         }
@@ -992,10 +1079,10 @@
     ));
   }
 
-  async function rescan(url) {
+  async function rescan(url, scan) {
     try {
       const local = /^file:/i.test(url || "");
-      const res = await api("/api/scans", { method: "POST", body: JSON.stringify(local ? { path: url } : { url }) });
+      const res = await api("/api/scans", { method: "POST", body: JSON.stringify({ ...(local ? { path: url } : { url }), ...scanBodyFrom(scan) }) });
       state.tab = "overview";
       location.hash = "#/scan/" + res.id;
     } catch (ex) { toast(ex.message); }
@@ -1050,17 +1137,20 @@
         h("div", { class: "meta-row" },
           h("span", { class: "tag" }, icon(PROVIDER_ICON[repo.provider] || "shield"), PROVIDER_LABEL[repo.provider] || repo.provider),
           repo.path ? h("span", { class: "tag mono", title: "Folder on the DDF-Paw machine" }, repo.path) : null,
+          scanModeTag(r.scan),
           repo.default_branch ? h("span", { class: "tag mono" }, icon("branch"), repo.default_branch) : null,
           h("span", {}, "Scanned ", when(r.scanned_at)), h("span", { class: "faint" }, "·"),
           h("span", {}, repo.provider === "folder"
             ? `Snapshot of the folder's files · ${n(s.blobs_scanned)} files scanned · ${r.duration_s}s`
-            : `${n(s.commits)} commits · ${n(s.blobs_scanned)} file versions · ${n(s.contributors)} contributors · ${r.duration_s}s`),
+            : r.scan && r.scan.mode === "range"
+              ? `${n(s.commits_in_range || 0)} of ${n(s.commits)} commits in range · ${n(s.blobs_scanned)} file versions scanned · ${r.duration_s}s`
+              : `${n(s.commits)} commits · ${n(s.blobs_scanned)} file versions · ${n(s.contributors)} contributors · ${r.duration_s}s`),
         ),
       ),
       h("div", { class: "actions" },
         h("a", { class: "btn", href: `/api/scans/${state.scanId}/checklist.csv` }, icon("download"), "Checklist CSV"),
         h("a", { class: "btn", href: `/api/scans/${state.scanId}/report.json` }, icon("download"), "Report JSON"),
-        state.scan && !/\(demo\)$/.test(state.scan.display_name || "") ? h("button", { class: "btn primary", onclick: () => rescan(state.scan.url) }, icon("refresh"), "Re-scan") : null,
+        state.scan && !/\(demo\)$/.test(state.scan.display_name || "") ? h("button", { class: "btn primary", onclick: () => rescan(state.scan.url, r.scan) }, icon("refresh"), "Re-scan") : null,
       ),
     );
   }
@@ -1675,6 +1765,7 @@
         h("div", { class: "meta-row" },
           b.org ? h("span", { class: "tag" }, icon("building"), b.org, demo ? " (fictitious demo)" : "") : null,
           h("span", { class: "tag" }, icon("git"), `${R.repos.length} repositories`),
+          scanModeTag(R.scan),
           projects.length ? h("span", { class: "tag" }, icon("layers"), `${projects.length} project${projects.length === 1 ? "" : "s"}: ${projects.slice(0, 4).join(", ")}${projects.length > 4 ? "…" : ""}`) : null,
           h("span", {}, "Started ", when(b.created_at)),
         ),
@@ -1692,7 +1783,7 @@
     const repos = R.repos.filter((r) => r.project).map((r) => ({ project: r.project, name: r.name }));
     if (!repos.length || !confirm(`Start a new scan of ${repos.length} repositories? This report and its notes are kept.`)) return;
     try {
-      const res = await api("/api/batches", { method: "POST", body: JSON.stringify({ org: R.batch.org, repos }) });
+      const res = await api("/api/batches", { method: "POST", body: JSON.stringify({ org: R.batch.org, repos, ...scanBodyFrom(R.scan) }) });
       state.btab = "overview";
       location.hash = "#/batch/" + res.id;
     } catch (ex) { toast(ex.message); }

@@ -266,6 +266,8 @@ def identities(snap: Snapshot, ctx) -> Outcome:
     names_by_email: dict[str, set[str]] = defaultdict(set)
     for sha in snap.commit_order:
         c = snap.commits[sha]
+        if not snap.in_window(c):
+            continue
         names_by_email[c.author_email.lower()].add(c.author)
         if _GENERIC_EMAIL.search(c.author_email or ""):
             generic[f"{c.author} <{c.author_email}>"] += 1

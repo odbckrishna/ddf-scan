@@ -21,6 +21,7 @@ from ddf_paw.models import (
     CheckResult,
     Finding,
     Policy,
+    ScanWindow,
     Severity,
     Snapshot,
     Status,
@@ -159,11 +160,21 @@ def run_checks(snap: Snapshot, settings: Settings) -> list[CheckResult]:
             )
             continue
         findings = sorted(outcome.findings, key=lambda f: (-sev_rank(f.severity), f.title))
+        outside = 0
+        if snap.window is not None:
+            # Date range: dated findings must fall in it; undated ones describe the repository as it is now.
+            inside = [f for f in findings if f.when is None or snap.window.contains(f.when)]
+            outside = len(findings) - len(inside)
+            findings = inside
         for f in findings:
             f.category = f.category or spec.category
             f.threat = f.threat or spec.threat
         worst = sev_max((f.severity for f in findings), default=Severity.INFO)
-        if outcome.status is not None:
+        summary = outcome.summary
+        if outside:
+            summary = (f"{summary} In the date range: {len(findings)} finding(s); "
+                       f"{outside} dated outside it not shown.").strip()
+        if outcome.status is not None and not (outside and outcome.status in (Status.FAIL, Status.WARN)):
             status = outcome.status
         elif any(sev_rank(f.severity) >= sev_rank(Severity.MEDIUM) for f in findings):
             status = Status.FAIL
@@ -175,7 +186,7 @@ def run_checks(snap: Snapshot, settings: Settings) -> list[CheckResult]:
             CheckResult(
                 id=spec.id, title=spec.title, category=spec.category, description=spec.description,
                 recommendation=spec.recommendation, status=status,
-                severity=worst if findings else spec.severity, summary=outcome.summary,
+                severity=worst if findings else spec.severity, summary=summary,
                 findings=findings[:MAX_FINDINGS_PER_CHECK], total_findings=len(findings),
                 threat=spec.threat, requires=list(spec.requires), metrics=outcome.metrics,
             )
@@ -304,6 +315,7 @@ def build_report(snap: Snapshot, results: list[CheckResult], settings: Settings,
             "meta": {k: v for k, v in snap.repo_meta.items() if k not in {"default_paths", "symlinks_escaping"}},
         },
         "scanned_at": snap.now,
+        "scan": snap.window.to_dict() if snap.window is not None else {"mode": "deep"},
         "duration_s": round(time.time() - started, 1),
         "score": score,
         "grade": grade,
@@ -373,7 +385,9 @@ def run_scan(
     progress: SinkFn | None = None,
     azure_client: Any = None,
     scan_id: str | None = None,
+    window: ScanWindow | None = None,
 ) -> dict[str, Any]:
+    """Deep scan (window None): the whole history. Date range: only activity inside the window."""
     load_all()
     started = time.time()
     tracker = ProgressTracker(progress)
@@ -381,7 +395,14 @@ def run_scan(
     scan_id = scan_id or uuid.uuid4().hex[:12]
     work = Path(settings.work_dir) / scan_id
     try:
-        snap = Collector(ref, settings, work, tracker, azure_client).run()
+        snap = Collector(ref, settings, work, tracker, azure_client, window).run()
+        if window is not None and snap.window is None:
+            snap.gaps.append("The date range does not apply to a plain folder (one snapshot of its current files): all files were scanned.")
+        elif snap.window is not None:
+            snap.gaps.insert(0, (
+                f"Date-range scan: only activity from {_day(window.since)} to {_day(window.until)} was analysed - commits, the "
+                "file versions they added, pull requests, pushes and audit events. Policy, branch and other current-state "
+                "checks cover the repository as it is now. Run a deep scan to cover the whole history."))
         tracker("checks", 0.1, "Running validations and threat packs")
         results = run_checks(snap, settings)
         if ref.provider == "folder":  # the snapshot commit's author is DDF-Paw itself, not a person
@@ -394,6 +415,10 @@ def run_scan(
     finally:
         if not settings.keep_clones and work.exists():
             _force_rmtree(work)
+
+
+def _day(value) -> str:
+    return f"{value:%d %b %Y}".lstrip("0")
 
 
 def _force_rmtree(path: Path) -> None:

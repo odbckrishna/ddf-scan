@@ -29,6 +29,7 @@ from ddf_paw.models import (
     PullRequest,
     RefUpdate,
     Reviewer,
+    ScanWindow,
     Snapshot,
 )
 from ddf_paw.pathclass import branch_kind, is_security_sensitive
@@ -83,13 +84,16 @@ class Collector:
         work_dir: Path,
         progress: Progress | None = None,
         azure_client: AzureDevOpsClient | None = None,
+        window: ScanWindow | None = None,
     ):
         self.ref = ref
         self.settings = settings
         self.work_dir = work_dir
         self.progress = progress or _noop
         self.azure = azure_client
-        self.snap = Snapshot(repo=ref)
+        # A plain-folder snapshot has one synthetic commit dated now: a date range means nothing there.
+        self.window = window if ref.provider != "folder" else None
+        self.snap = Snapshot(repo=ref, window=self.window)
         self.git: GitRepo | None = None
         self._raw_refs: list[dict] = []
         self._azure_ref_creators: dict[str, tuple[str | None, bool]] = {}
@@ -141,7 +145,7 @@ class Collector:
             self.progress("clone", 0.05, "Cloning a read-only mirror of every branch and tag")
         self.git = clone_mirror(ref.clone_url, self.work_dir / "repo.git", env, s.clone_timeout, secrets)
         self.snap.capabilities.add("git")
-        if ref.provider == "local":
+        if ref.provider == "local" and self.azure is None:  # a folder on disk (the demo has its simulated API)
             self.snap.gaps.append("Local repository: committed history on every branch was scanned; uncommitted changes in the folder were not.")
         self.progress("clone", 1.0, "Mirror clone complete")
 
@@ -156,15 +160,21 @@ class Collector:
         if head and head.startswith("refs/heads/"):
             snap.default_branch = head[len("refs/heads/"):]
 
-        self.progress("history", 0.2, "Reading full commit history")
-        commits, truncated = git.log_all(self.settings.max_commits)
+        w = self.window
+        self.progress("history", 0.2, "Reading full commit history" if w is None else
+                      f"Reading history; file changes from {w.since:%d %b %Y} to {w.until:%d %b %Y} only")
+        commits, truncated = git.log_all(self.settings.max_commits, w)
         snap.history_truncated = truncated
         for c in commits:
             snap.commits[c.sha] = c
             snap.commit_order.append(c.sha)
         if truncated:
             snap.gaps.append(f"History truncated to the newest {self.settings.max_commits:,} commits (DDF_MAX_COMMITS).")
-        self.progress("history", 1.0, f"{len(commits):,} commits loaded")
+        if w is not None:
+            snap.stats["commits_in_range"] = sum(1 for c in commits if w.contains(c.commit_time) or w.contains(c.author_time))
+            self.progress("history", 1.0, f"{len(commits):,} commits loaded, {snap.stats['commits_in_range']:,} in the date range")
+        else:
+            self.progress("history", 1.0, f"{len(commits):,} commits loaded")
 
     def _set_default_reachable(self) -> None:
         snap = self.snap
@@ -245,7 +255,17 @@ class Collector:
             self._azure_ref_creators[name] = (creator, bool(r.get("isLocked")))
 
     def _azure_prs(self, client: AzureDevOpsClient) -> None:
-        raw = client.pull_requests(self.settings.max_prs)
+        w = self.window
+        if w is None:
+            raw = client.pull_requests(self.settings.max_prs)
+        else:
+            # Created or closed in the range (two server-side queries; older servers ignore the filter,
+            # so the result is filtered here too).
+            seen: dict[int, dict] = {}
+            for kind in ("created", "closed"):
+                for item in client.pull_requests(self.settings.max_prs, since=w.since, until=w.until, time_range=kind):
+                    seen.setdefault(int(item.get("pullRequestId", 0)), item)
+            raw = [i for i in seen.values() if w.contains(parse_dt(i.get("creationDate"))) or w.contains(parse_dt(i.get("closedDate")))]
         lookups = 0
         for item in raw:
             status = (item.get("status") or "").lower()
@@ -296,7 +316,11 @@ class Collector:
         )
 
     def _azure_pushes(self, client: AzureDevOpsClient) -> None:
-        pushes = client.pushes(self.settings.max_pushes)
+        w = self.window
+        if w is None:
+            pushes = client.pushes(self.settings.max_pushes)
+        else:
+            pushes = [p for p in client.pushes(self.settings.max_pushes, since=w.since, until=w.until) if w.contains(parse_dt(p.get("date")))]
         if len(pushes) >= self.settings.max_pushes:
             self.snap.gaps.append(f"Only the newest {self.settings.max_pushes:,} pushes were analysed (DDF_MAX_PUSHES).")
         updates = []
@@ -328,7 +352,11 @@ class Collector:
 
     def _azure_audit(self, client: AzureDevOpsClient) -> None:
         project = (self.ref.project or "").lower()
-        for e in client.audit_log():
+        w = self.window
+        entries = client.audit_log() if w is None else client.audit_log(since=w.since, until=w.until)
+        for e in entries:
+            if w is not None and not w.contains(parse_dt(e.get("timestamp"))):
+                continue
             action = e.get("actionId") or ""
             area = e.get("area") or action.split(".")[0]
             if area not in {"Git", "Policy", "Security", "Permissions"}:
@@ -622,7 +650,7 @@ class Collector:
         def prog(frac: float, msg: str) -> None:
             self.progress("content", frac, msg)
 
-        scan_content(snap, git, rules, s.max_blob_bytes, s.max_scan_bytes, trees, prog)
+        scan_content(snap, git, rules, s.max_blob_bytes, s.max_scan_bytes, trees, prog, window_only=self.window is not None)
         self.progress("content", 1.0, f"Scanned {snap.stats.get('blobs_scanned', 0):,} file versions")
 
     def _stats(self) -> None:

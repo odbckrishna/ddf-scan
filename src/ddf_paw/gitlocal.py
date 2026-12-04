@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator
 
-from ddf_paw.models import Commit, FileChange
+from ddf_paw.models import Commit, FileChange, ScanWindow
 
 _SEP = "\x1f"
 _REC = "\x1e"
@@ -105,27 +105,36 @@ class GitRepo:
             )
         return refs
 
-    def log_all(self, max_count: int) -> tuple[list[Commit], bool]:
-        """All commits reachable from any ref, newest first, with per-file changes."""
-        fmt = _REC + _SEP.join(["%H", "%P", "%an", "%ae", "%at", "%cn", "%ce", "%ct", "%s"])
-        out = self.run(
-            "-c",
-            "core.quotePath=false",
-            "log",
-            "--branches",
-            "--tags",
-            "--date-order",
-            "--no-renames",
-            "--raw",
-            "--no-abbrev",
-            "--numstat",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            f"--max-count={max_count + 1}",
-            f"--format={fmt}",
-            timeout=1800,
-        )
+    _LOG_FORMAT = _REC + _SEP.join(["%H", "%P", "%an", "%ae", "%at", "%cn", "%ce", "%ct", "%s"])
+    _DIFF_ARGS = ("--no-renames", "--raw", "--no-abbrev", "--numstat", "--no-color", "--no-ext-diff", "--no-textconv")
+
+    def log_all(self, max_count: int, window: "ScanWindow | None" = None) -> tuple[list[Commit], bool]:
+        """All commits reachable from any branch or tag, newest first, with per-file changes.
+
+        With a window, every commit is still listed (cheap, and branch and merge analysis needs the
+        whole graph), but per-file changes are computed only for commits authored or committed in it.
+        """
+        if window is None:
+            out = self.run("-c", "core.quotePath=false", "log", "--branches", "--tags", "--date-order", *self._DIFF_ARGS,
+                           f"--max-count={max_count + 1}", f"--format={self._LOG_FORMAT}", timeout=1800)
+            commits = self._parse_log(out)
+        else:
+            out = self.run("log", "--branches", "--tags", "--date-order", "--no-color", f"--max-count={max_count + 1}",
+                           f"--format={self._LOG_FORMAT}", timeout=1800)
+            commits = self._parse_log(out)
+            inside = [c.sha for c in commits[:max_count] if window.contains(c.commit_time) or window.contains(c.author_time)]
+            if inside:
+                detailed = self._parse_log(self.run(
+                    "-c", "core.quotePath=false", "log", "--no-walk=unsorted", "--stdin", *self._DIFF_ARGS,
+                    f"--format={self._LOG_FORMAT}", input_text="\n".join(inside) + "\n", timeout=1800))
+                files = {c.sha: c.files for c in detailed}
+                for c in commits:
+                    c.files = files.get(c.sha, c.files)
+        truncated = len(commits) > max_count
+        return commits[:max_count], truncated
+
+    @staticmethod
+    def _parse_log(out: str) -> list[Commit]:
         commits: list[Commit] = []
         for record in out.split(_REC):
             if not record.strip():
@@ -177,8 +186,7 @@ class GitRepo:
                                 fc.added = int(m.group(1))
                                 fc.deleted = int(m.group(2))
             commits.append(commit)
-        truncated = len(commits) > max_count
-        return commits[:max_count], truncated
+        return commits
 
     def merged_into(self, target_ref: str) -> set[str]:
         out = self.run("for-each-ref", f"--merged={target_ref}", "--format=%(refname)", "refs/heads", check=False)

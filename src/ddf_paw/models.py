@@ -300,8 +300,34 @@ class ContentHit:
 
 
 @dataclass
+class ScanWindow:
+    """A date-range scan: only activity between `since` and `until` (inclusive, UTC-aware) is analysed."""
+
+    since: datetime
+    until: datetime
+    until_now: bool = True  # "till date": re-scans move the end to the time of the re-scan
+
+    def __post_init__(self) -> None:
+        self.since = _aware(self.since)
+        self.until = _aware(self.until)
+        if self.since > self.until:
+            raise ValueError("The start date is after the end date.")
+
+    def contains(self, when: datetime | None) -> bool:
+        return when is not None and self.since <= _aware(when) <= self.until
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"mode": "range", "since": self.since.isoformat(), "until": self.until.isoformat(), "until_now": self.until_now}
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+@dataclass
 class Snapshot:
     repo: "RepoRef"
+    window: ScanWindow | None = None  # None: deep scan of the whole history
     now: datetime = field(default_factory=utcnow)
     default_branch: str | None = None
     head_sha: str | None = None
@@ -324,6 +350,11 @@ class Snapshot:
 
     def has(self, *caps: str) -> bool:
         return all(c in self.capabilities for c in caps)
+
+    def in_window(self, commit: Commit) -> bool:
+        """True in a deep scan; in a date-range scan, whether the commit was authored or committed in it."""
+        w = self.window
+        return w is None or w.contains(commit.commit_time) or w.contains(commit.author_time)
 
     def branch(self, name: str) -> Branch | None:
         for b in self.branches:
