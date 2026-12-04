@@ -349,6 +349,7 @@ class Snapshot:
     repo_meta: dict[str, Any] = field(default_factory=dict)
     commits: dict[str, Commit] = field(default_factory=dict)
     commit_order: list[str] = field(default_factory=list)  # newest first
+    commit_messages: dict[str, str] = field(default_factory=dict)  # full message of commits matching MESSAGE_TERMS
     history_truncated: bool = False
     default_reachable: set[str] = field(default_factory=set)
     branches: list[Branch] = field(default_factory=list)

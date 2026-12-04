@@ -70,6 +70,8 @@ CONTENT_RULES: list[ContentRule] = []
 THREAT_PACKS: dict[str, ThreatPack] = {}
 # Pull requests a threat pack wants read first when comment threads are budgeted (DDF_MAX_PR_THREADS).
 PR_INTEREST: list[Callable[[PullRequest], bool]] = []
+# Words whose commits get their full message (subject and body) collected in Snapshot.commit_messages.
+MESSAGE_TERMS: list[str] = []
 _order = [0]
 
 

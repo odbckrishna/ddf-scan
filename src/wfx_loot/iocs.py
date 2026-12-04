@@ -67,6 +67,14 @@ class Endpoint:
 
 
 @dataclass(frozen=True)
+class Keyword:
+    value: str
+    severity: str
+    note: str
+    regex: re.Pattern
+
+
+@dataclass(frozen=True)
 class TextHit:
     """A campaign indicator in free text: a pull-request description or comment, a commit message."""
 
@@ -149,6 +157,7 @@ class IOCs:
     versions: dict[str, dict] = field(default_factory=dict)
     fic_name_res: list[re.Pattern] = field(default_factory=list)
     git_notes: dict[str, str] = field(default_factory=dict)  # branch pattern / commit subject -> what it is
+    keywords: list[Keyword] = field(default_factory=list)  # watch-list words (git.keywords)
     _text_rules: list | None = field(default=None, repr=False, compare=False)
 
     # ------------------------------------------------------------------ helpers
@@ -171,6 +180,16 @@ class IOCs:
                 if len(hits) >= limit:
                     break
         return sorted(hits.values(), key=lambda h: h.start)[:limit]
+
+    def keyword_hits(self, text: str | None) -> list[TextHit]:
+        """Watch-list words (git.keywords) in a branch name, commit message, author or PR text: case-insensitive,
+        anywhere in the text; one hit per word, at its first occurrence."""
+        hits = []
+        for kw in self.keywords if text else ():
+            m = kw.regex.search(text)
+            if m:
+                hits.append(TextHit("keyword", kw.severity, f"watch-list word '{kw.value}'", m.start(), m.end()))
+        return sorted(hits, key=lambda h: h.start)
 
     def commit_subject(self, subject: str) -> str | None:
         """'payload' for a campaign payload subject ('ci: refresh build cache'), 'revert' for a clean-up subject
@@ -300,6 +319,15 @@ def compile_iocs(raw: dict, digest: str = "") -> IOCs:
     ioc.commit_messages = {m.strip() for m in g.get("commit_messages") or []}
     ioc.revert_messages = {m.strip() for m in g.get("revert_messages") or []}
     ioc.git_notes = {str(k).strip(): str(v) for k, v in (g.get("notes") or {}).items()}
+    for e in g.get("keywords") or []:
+        e = e if isinstance(e, dict) else {"value": e}
+        value = str(e.get("value") or "").strip()
+        sev = str(e.get("severity") or "high").strip().lower()
+        if not value:
+            raise IOCError("git.keywords entries need a value")
+        if sev not in ("critical", "high", "medium", "low", "info"):
+            raise IOCError(f"git.keywords {value!r}: unknown severity {sev!r}")
+        ioc.keywords.append(Keyword(value, sev, str(e.get("note") or ""), re.compile(re.escape(value), re.IGNORECASE)))
     ioc.sandwich_window = int(g.get("sandwich_window_seconds", 60))
     ioc.quick_revert_window = int(g.get("quick_revert_window_seconds", 180))
     ioc.artifact_res = [_compile(p, "git.artifact_patterns") for p in g.get("artifact_patterns") or []]

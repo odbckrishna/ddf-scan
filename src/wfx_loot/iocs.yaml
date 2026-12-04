@@ -135,6 +135,11 @@ git:
     "chore: add dependency audit workflow": "throwaway-branch variant"
     "ci: restore": "attacker revert"
     "ci: cleanup": "attacker revert"
+  # Watch-list words: matched case-insensitively anywhere (NNPS, nnps-sync, feature/nnps_1) in branch names,
+  # commit messages and commit authors, pull-request titles, descriptions and comments (DDF-Paw WFX-016).
+  # severity: critical | high | medium | low | info (default high).
+  keywords:
+    - {value: "nnps", severity: high, note: "wfx watch-list word"}
   sandwich_window_seconds: 90        # payload -> campaign revert ("~60 s"; 30 s tolerance for clock skew)
   quick_revert_window_seconds: 180   # heuristic add -> revert under any message (Module 9)
   artifact_patterns: ["^wfx-loot-[0-9]+$"]

@@ -35,7 +35,7 @@ from ddf_paw.models import (
     Snapshot,
 )
 from ddf_paw.pathclass import branch_kind, is_security_sensitive
-from ddf_paw.registry import CONTENT_RULES, PR_INTEREST
+from ddf_paw.registry import CONTENT_RULES, MESSAGE_TERMS, PR_INTEREST
 from ddf_paw.repo_url import RepoRef
 
 log = logging.getLogger(__name__)
@@ -194,6 +194,9 @@ class Collector:
             snap.commit_order.append(c.sha)
         if truncated:
             snap.gaps.append(f"History truncated to the newest {self.settings.max_commits:,} commits (DDF_MAX_COMMITS).")
+        if MESSAGE_TERMS and commits:
+            found = git.grep_messages(sorted(set(MESSAGE_TERMS)), self.settings.max_commits)
+            snap.commit_messages = {sha: msg for sha, msg in found.items() if sha in snap.commits}
         if w is not None:
             snap.stats["commits_in_range"] = sum(1 for c in commits if w.contains(c.commit_time) or w.contains(c.author_time))
             self.progress("history", 1.0, f"{len(commits):,} commits loaded, {snap.stats['commits_in_range']:,} in the date range")

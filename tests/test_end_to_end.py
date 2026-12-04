@@ -76,6 +76,14 @@ def test_wfx_campaign_git_activity(report):
     sandwich = next(f for t, f in f16.items() if t.startswith("Sandwich commit"))
     assert sandwich["severity"] == "critical" and sandwich["evidence"]["seconds"] == 38
     assert not any("Checkout redesign" in f["description"] for f in f16.values())  # ordinary review comments stay quiet
+    # Watch-list word 'nnps' (git.keywords): in a commit body, a branch only the push log remembers, and a PR comment.
+    worded = next(f for t, f in f16.items() if t.startswith("Commit ") and t.endswith("(message): watch-list word 'nnps'"))
+    assert worded["evidence"]["commit"] == sandwich["evidence"]["payload_commit"]  # subject 'ci: refresh build cache', word in the body
+    assert "nnps" in worded["evidence"]["excerpt"] and worded["severity"] == "high"
+    branch = f16["Branch 'nnps-sync' contains watch-list word 'nnps'"]
+    assert branch["evidence"]["keywords"] == ["nnps"] and "deleted branch" in branch["evidence"]["seen_as"]
+    assert branch["actor"] == "Jordan Lee"
+    assert any(t.startswith("PR !") and t.endswith("comment: watch-list word 'nnps'") for t in f16)
     assert "pr_threads" in report["capabilities"]
 
 

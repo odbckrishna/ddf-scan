@@ -458,7 +458,12 @@ class DemoRepoBuilder:
             ("marco", t + timedelta(hours=20), "Who added the federated credential wfx-ci-payments to prod-arm? Run 48213 also "
                                                "published an artifact named wfx-loot-48213."),
         ])
+        self.thread(pr["pullRequestId"], [("jordan", t + timedelta(minutes=12), "NNPS handoff done, closing this.")])
         self.push("jordan", t + timedelta(minutes=42), [("refs/heads/wfx-docs", probe, ZERO_SHA)])
+        # A watch-list word (git.keywords: 'nnps') in a branch that only the push log remembers.
+        sync = _fake_sha("nnps-sync")
+        self.push("jordan", t + timedelta(hours=3), [("refs/heads/nnps-sync", ZERO_SHA, sync)])
+        self.push("jordan", t + timedelta(hours=3, minutes=25), [("refs/heads/nnps-sync", sync, ZERO_SHA)])
 
         t2 = now - timedelta(days=8, hours=-3)
         name = "ci-check-4821"
@@ -466,7 +471,7 @@ class DemoRepoBuilder:
         original = (self.root / "azure-pipelines.yml").read_text(encoding="utf-8")
         self.commit({".ci-k3x9q2.sh": "exit 0\n# Demo stand-in for a wfx payload helper: inert, never runs.\n",
                      "azure-pipelines.yml": original + "- script: bash .ci-k3x9q2.sh\n  displayName: Restore cache k3x9\n"},
-                    "ci: refresh build cache", "jordan", t2)
+                    "ci: refresh build cache\n\nnnps: runner pool cache", "jordan", t2)
         tip = self.commit({".ci-k3x9q2.sh": None, "azure-pipelines.yml": original}, "ci: cleanup", "jordan", t2 + timedelta(seconds=38))
         self.git("checkout", "-q", "main", who="jordan", when=t2)
         self.create_branch_event(name, "jordan", t2 + timedelta(minutes=1), tip)

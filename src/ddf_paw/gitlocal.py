@@ -188,6 +188,21 @@ class GitRepo:
             commits.append(commit)
         return commits
 
+    def grep_messages(self, terms: list[str], max_count: int) -> dict[str, str]:
+        """Full messages (subject and body) of the commits on any branch or tag whose message contains one of
+        the terms - fixed strings, case-insensitive. git does the search; only matching commits come back."""
+        if not terms:
+            return {}
+        out = self.run("log", "--branches", "--tags", "--no-color", "--regexp-ignore-case", "--fixed-strings",
+                       f"--max-count={max_count}", *(f"--grep={t}" for t in terms), f"--format={_REC}%H{_SEP}%B",
+                       timeout=1800)
+        found = {}
+        for record in out.split(_REC):
+            sha, sep, message = record.partition(_SEP)
+            if sep and sha.strip():
+                found[sha.strip()] = message.strip()[:20_000]
+        return found
+
     def merged_into(self, target_ref: str) -> set[str]:
         out = self.run("for-each-ref", f"--merged={target_ref}", "--format=%(refname)", "refs/heads", check=False)
         return {line.strip() for line in out.splitlines() if line.strip()}

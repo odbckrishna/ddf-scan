@@ -22,7 +22,7 @@ from wfx_loot.mask import safe_evidence
 from ddf_paw.checks.common import fmt_dt, outcome_from_hits, plural, short
 from ddf_paw.models import SEVERITY_ORDER, Commit, Finding, PullRequest, Severity, Snapshot
 from ddf_paw.pathclass import LOCKFILE_GLOBS, PIPELINE_GLOBS, SCRIPT_GLOBS, is_pipeline, is_security_sensitive, matches
-from ddf_paw.registry import ContentRule, Outcome, ThreatPack, check, content_rule, pr_interest, threat_pack
+from ddf_paw.registry import MESSAGE_TERMS, ContentRule, Outcome, ThreatPack, check, content_rule, pr_interest, threat_pack
 
 PACK = "wfx_loot"
 CAT = "Threat: WFX Loot"
@@ -320,6 +320,9 @@ _GIT_REC = ("Treat the accounts behind this activity as compromised: revoke thei
 # 'chore/refactor': an ordinary word where the campaign uses a random 8-character suffix.
 _ORDINARY_CHORE = re.compile(r"chore/[a-z]{8}")
 _MAX_COMMENT_FINDINGS = 10  # per pull request
+_MAX_KEYWORD_COMMITS = 50
+# Commits whose message contains a watch-list word get their full message (body included) collected.
+MESSAGE_TERMS.extend(k.value for k in _IOC.keywords if k.value not in MESSAGE_TERMS)
 
 
 def _rank(sev: Severity) -> int:
@@ -348,9 +351,11 @@ def _branch_findings(snap: Snapshot) -> list[Finding]:
     def note(name: str, source: str, when, actor: str | None, sha: str | None = None, pr: int | None = None) -> None:
         name = (name or "").removeprefix("refs/heads/")
         pattern = _IOC.branch_match(name)
-        if not pattern:
+        words = _IOC.keyword_hits(name)
+        if not pattern and not words:
             return
-        e = seen.setdefault(name, {"pattern": pattern, "sources": [], "first": None, "last": None, "actors": [], "sha": None, "prs": []})
+        e = seen.setdefault(name, {"pattern": pattern, "words": words, "sources": [], "first": None, "last": None, "actors": [],
+                                   "sha": None, "prs": []})
         if source not in e["sources"]:
             e["sources"].append(source)
         if when is not None:
@@ -376,23 +381,29 @@ def _branch_findings(snap: Snapshot) -> list[Finding]:
 
     out = []
     for name, e in sorted(seen.items()):
-        ordinary = bool(_ORDINARY_CHORE.fullmatch(name))
+        pattern, words = e["pattern"], [h.label for h in e["words"]]
+        ordinary = bool(pattern) and bool(_ORDINARY_CHORE.fullmatch(name))
+        sevs = [Severity.MEDIUM if ordinary else Severity.HIGH] if pattern else []
+        sevs += [Severity(h.severity) for h in e["words"]]
         prs = ", ".join(f"!{n}" for n in e["prs"][:8])
         when = (f" First seen {fmt_dt(e['first'])}, last {fmt_dt(e['last'])}." if e["first"] and e["first"] != e["last"]
                 else f" Seen {fmt_dt(e['first'])}." if e["first"] else "")
+        what = [f"matches the wfx campaign branch pattern {pattern}"] if pattern else []
+        what += [f"contains the {' and '.join(words)}"] if words else []
+        title = f"Campaign branch '{name}'{_note(pattern)}" if pattern else f"Branch '{name}'"
         out.append(Finding(
             check_id="WFX-016",
-            title=f"Campaign branch '{name}'{_note(e['pattern'])}",
-            severity=Severity.MEDIUM if ordinary else Severity.HIGH,
+            title=title + (f" contains {' and '.join(words)}" if words else ""),
+            severity=max(sevs, key=_rank),
             category=CAT,
-            description=f"'{name}' matches the wfx campaign branch pattern {e['pattern']}; seen as {', '.join(e['sources'])}"
+            description=f"'{name}' {' and '.join(what)}; seen as {', '.join(e['sources'])}"
             + (f" (pull requests {prs})" if prs else "") + "." + when
             + (" The suffix is an ordinary word where the campaign uses random characters: confirm before acting." if ordinary else ""),
             location=f"refs/heads/{name}",
             actor=", ".join(e["actors"][:3]) or None,
             when=e["last"],
-            evidence={"pattern": e["pattern"], "seen_as": ", ".join(e["sources"]), "pull_requests": e["prs"][:20] or None,
-                      "commit": e["sha"]},
+            evidence={"pattern": pattern, "keywords": [k.value for k in _IOC.keywords if k.regex.search(name)] or None,
+                      "seen_as": ", ".join(e["sources"]), "pull_requests": e["prs"][:20] or None, "commit": e["sha"]},
             recommendation=_GIT_REC,
             threat=PACK,
             mitre=["T1195.002", "T1078"],
@@ -401,7 +412,7 @@ def _branch_findings(snap: Snapshot) -> list[Finding]:
 
 
 def _text_finding(pr: PullRequest, text: str, where: str, actor: str | None, when, location: str) -> Finding | None:
-    hits = _IOC.text_indicators(text)
+    hits = sorted(_IOC.text_indicators(text) + _IOC.keyword_hits(text), key=lambda h: h.start)
     if not hits:
         return None
     sev = max((Severity(h.severity) for h in hits), key=_rank)
@@ -412,7 +423,7 @@ def _text_finding(pr: PullRequest, text: str, where: str, actor: str | None, whe
         severity=sev,
         category=CAT,
         description=f"The {where} of pull request !{pr.id} '{short_text(pr.title)}' by {actor or 'unknown'} ({fmt_dt(when)}) "
-        f"contains wfx campaign indicators: {'; '.join(labels[:8])}.",
+        f"contains: {'; '.join(labels[:8])}.",
         location=location,
         actor=actor,
         when=when,
@@ -551,6 +562,45 @@ def _commit_findings(snap: Snapshot) -> list[Finding]:
     return out
 
 
+def _keyword_commit_findings(snap: Snapshot) -> tuple[list[Finding], int]:
+    """Watch-list words in commit messages (subject and body) and in the author / committer identity."""
+    out, more = [], 0
+    for sha in snap.commit_order if _IOC.keywords else ():
+        c = snap.commits[sha]
+        if not snap.in_window(c):
+            continue
+        message = snap.commit_messages.get(sha) or c.subject
+        author, committer = f"{c.author} <{c.author_email}>", f"{c.committer} <{c.committer_email}>"
+        found = {"message": _IOC.keyword_hits(message), "author": _IOC.keyword_hits(author),
+                 "committer": _IOC.keyword_hits(committer) if committer != author else []}
+        found = {k: v for k, v in found.items() if v}
+        if not found:
+            continue
+        if len(out) >= _MAX_KEYWORD_COMMITS:
+            more += 1
+            continue
+        hits = [h for v in found.values() for h in v]
+        labels = list(dict.fromkeys(h.label for h in hits))
+        out.append(Finding(
+            check_id="WFX-016",
+            title=f"Commit {short(sha)} ({', '.join(found)}): {', '.join(labels)}",
+            severity=max((Severity(h.severity) for h in hits), key=_rank),
+            category=CAT,
+            description=f"{c.author} committed {short(sha)} '{short_text(c.subject)}' on {fmt_dt(c.commit_time)}; its "
+            f"{' and '.join(found)} contain{'s' if len(found) == 1 else ''} the {' and '.join(labels)}.",
+            location=f"commit {sha}",
+            actor=c.author,
+            when=c.commit_time,
+            evidence={"commit": sha, "found_in": ", ".join(found),
+                      "excerpt": _excerpt(message, found["message"][0].start, found["message"][0].end) if "message" in found else None,
+                      "author": author if "author" in found else None, "committer": committer if "committer" in found else None},
+            recommendation=_GIT_REC,
+            threat=PACK,
+            mitre=["T1195.002"],
+        ))
+    return out, more
+
+
 @check(
     "WFX-016",
     "'wfx' campaign git activity: branches, pull requests, comments, commits",
@@ -558,19 +608,23 @@ def _commit_findings(snap: Snapshot) -> list[Finding]:
     description="The git and Azure DevOps footprint of the wfx campaign: branch names wfx-docs, chore/xxxxxxxx and ci-check-nnnn (live, deleted, "
                 "in the push log or as pull-request source branches); the probe pull request ('docs: dependency audit notes', its description or "
                 "docs/wfx-audit.md); campaign indicators in pull-request descriptions and comments (loot marker, C2, Telegram, payload files, "
-                "wfx-loot-<run id> artifacts, wfx-ci-* federated credentials); and the campaign's exact commit subjects with the payload -> "
-                "'ci: restore' / 'ci: cleanup' revert sandwich.",
+                "wfx-loot-<run id> artifacts, wfx-ci-* federated credentials); the campaign's exact commit subjects with the payload -> "
+                "'ci: restore' / 'ci: cleanup' revert sandwich; and watch-list words (git.keywords in iocs.yaml, e.g. 'nnps') in branch names, "
+                "commit messages and authors, pull-request titles, descriptions and comments.",
     recommendation=_GIT_REC,
     severity=Severity.CRITICAL,
     threat=PACK,
 )
 def wfx_git_activity(snap: Snapshot, ctx) -> Outcome:
     branches, prs, commits = _branch_findings(snap), _pr_findings(snap), _commit_findings(snap)
-    findings = branches + prs + commits
-    parts = [plural(len(branches), "campaign branch", "es")] if branches else []
+    worded, more = _keyword_commit_findings(snap)
+    findings = branches + prs + commits + worded
+    parts = [plural(len(branches), "branch", "es")] if branches else []
     parts += [plural(len(prs), "pull request trace")] if prs else []
     parts += [plural(len(commits), "campaign commit")] if commits else []
-    summary = ("Found " + ", ".join(parts) + ".") if parts else "No campaign branch names, probe pull requests, comment indicators or commit subjects."
+    parts += [plural(len(worded) + more, "commit") + " with watch-list words" + (f" ({more} not listed)" if more else "")] if worded else []
+    summary = ("Found " + ", ".join(parts) + ".") if parts else ("No campaign branch names, probe pull requests, comment indicators, "
+                                                                 "commit subjects or watch-list words.")
     if not snap.has("prs"):
         summary += " Pull requests and their comments were not checked (no Azure DevOps API access)."
     elif not snap.has("pr_threads"):

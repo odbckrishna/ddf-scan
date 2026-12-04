@@ -208,6 +208,14 @@ def test_text_indicators():
     assert iocs.commit_subject(" ci: cleanup ") == "revert" and iocs.commit_subject("ci: refresh build cache") == "payload"
     assert iocs.commit_subject("ci: refresh build caches") is None
     assert iocs.git_notes["^ci-check-[0-9]{4}$"] == "attacker branch"
+    # Watch-list words (git.keywords): case-insensitive, anywhere in the text.
+    assert [(h.label, h.severity) for h in iocs.keyword_hits("feature/NNPS_sync")] == [("watch-list word 'nnps'", "high")]
+    assert iocs.keyword_hits("snaps and nps") == [] and iocs.keyword_hits(None) == []
+    extra = compile_iocs({"git": {"keywords": ["zeta", {"value": "omega", "severity": "medium", "note": "test"}]}})
+    assert [(k.value, k.severity) for k in extra.keywords] == [("zeta", "high"), ("omega", "medium")]
+    for bad in ([{"value": "x", "severity": "urgent"}], [{"severity": "high"}]):
+        with pytest.raises(IOCError):
+            compile_iocs({"git": {"keywords": bad}})
 
 
 def test_pr_comment_threads(infected):
