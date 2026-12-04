@@ -2,17 +2,17 @@
 
 *Sniffing out anomalies in your data.*
 
-Security scanner for Azure Repos. Pick repositories from your Azure DevOps organization (or paste a URL) and DDF-Paw:
+DDF-Paw is a read-only security scanner for Azure Repos and Azure Pipelines. In short, it:
 
-* mirrors every branch and tag (read-only, hardened clone),
-* replays the **push log** and every **pull request** through the Azure DevOps API,
-* tracks **deleted branches, feature branches, force pushes, tags and pull requests**,
-* scans **every file version in history** for secrets and threat indicators,
-* runs **49 validations** (35 core checks + the **WFX Loot** threat pack), and
-* produces a scored report with charts, top anomalies and a **reviewer checklist** where each item is marked **Right ✓** or **Wrong ✗**, and
-* for several repositories at once, a **consolidated report**: portfolio score, a check × repository matrix, every anomaly, threat exposure per repository and the reviewers' **collective notes**.
+1. **Scans the way you work.** Browse your Azure DevOps organization, paste a repository URL or give a local folder. Scan one repository or many at once, either as a deep scan of the whole history or as a faster date-range scan.
+2. **Reconstructs what happened in each repository.** It reads every branch and tag (deleted ones too), every pull request, the push log, branch policies and the audit log. That catches bypassed or self-approved reviews, force pushes, direct commits and tampered tags.
+3. **Searches every version of every file.** It looks for secrets such as cloud keys, tokens and private keys (never stored, only redacted), exfiltration code, reverse shells, miners, obfuscated payloads and supply-chain traps, including in files deleted long ago.
+4. **Hunts the "wfx" CI secret-stealer campaign.** It finds payload files and strings, C2 and Telegram channels, campaign branch names, probe pull requests, PR comments, commit messages and watch-list words such as `nnps`. The bundled `wfx-loot` command adds pipeline runs, artifacts, logs and cloud persistence.
+5. **Gives you a scored report to review and share.** You get a grade, charts and top anomalies, a checklist where reviewers mark each result **Right ✓** or **Wrong ✗**, a consolidated report across repositories, CSV and JSON exports, and a pass/fail gate for pipelines.
 
-All analysis runs locally, with no LLM calls. Azure DevOps scans connect to the repository host and Microsoft Entra sign-in; optional audit checks also call the Azure audit endpoint.
+Everything runs locally, with no AI or LLM calls, and nothing in your repositories or Azure DevOps is changed. Network traffic goes only to Microsoft Entra sign-in and Azure DevOps (the repository host, its audit log and organization discovery).
+
+**Jump to:** [Quick start](#quick-start) · [All checks](#all-checks) · [wfx-loot](#wfx-loot-campaign-scanner-for-azure-devops) · [FAQ](#faq) · [Configuration](#configuration)
 
 ---
 
@@ -146,41 +146,99 @@ Only `https://` is accepted; `ssh://`, `git://`, `http://` and `file://` are rej
 
 ---
 
-## What is checked
+## All checks
 
-| Area | Checks |
-|---|---|
-| **Branches** | Inventory with type (feature, bugfix, hotfix, release, user) and creator · **deleted branches** (who, when, merged or not, removed at PR completion or manually) · force pushes or deletion of protected branches · force pushes on working branches · tag deletion or re-pointing · stale branches · merged branches left behind · naming convention · look-alike names (homoglyphs such as Cyrillic `а` in `main`, case variants, invisible characters) · unmerged work that never had a PR |
-| **Pull requests** | Inventory · policy bypass on completion · self-approval · merged with zero approvals · merged over a rejection · rubber-stamp merges (< 5 min) · sensitive files with weak review · abandoned PRs whose commits reached the default branch anyway · long-running PRs |
-| **Push integrity** | Direct commits to the default branch that did not come through a PR (authoritative with the API, heuristic without) |
-| **Commit history** | Sensitive files ever committed (keys, `.env`, tfstate, dumps) · executables · mass deletions · forged or impossible timestamps · generic or spoofed author identities · unsafe submodules, custom filter drivers and escaping symlinks |
-| **Secrets** | Every blob on every branch, including deleted files: Azure Storage keys, SAS tokens, Azure DevOps PATs, Azure AD client secrets, AWS, GitHub/GitLab tokens, private keys, connection strings, `.env` assignments, JWTs, webhooks and more. Values are never stored: only a redacted preview and a fingerprint. |
-| **Supply chain** | `--extra-index-url` (dependency confusion), plain-HTTP or unverified registries, git-URL dependencies, network-fetching npm install scripts |
-| **Branch policies** | Blocking reviewer policy on the default branch · self-approval allowed · votes not reset on push · rejections don't block / fewer than 2 reviewers · build validation · comment resolution, work items, author e-mail validation |
-| **Audit** | Policy bypass, removal and modification, repository deletion, permission changes |
+DDF-Paw runs **51 checks**: 35 core checks plus the 16 checks of the **WFX Loot** threat pack. `uv run ddf-paw checks` lists them. Each check ends with one of these results:
+
+* **Fail**: at least one finding of medium severity or higher.
+* **Warn**: only low-severity findings.
+* **Pass**: nothing found.
+* **N/A** (not evaluated): the data the check needs was not available, for example the Azure DevOps API for a GitHub repository or a plain local folder. The report says what was missing; a missing input never counts as a pass.
+
+The **Needs** column says what a check reads. *Git* checks work on any repository. *Pull requests*, *Push log*, *Policies* and *Audit log* come from the Azure DevOps API, so they need a sign-in.
+
+### Branches
+
+| ID | Check | What it looks for | Needs |
+|---|---|---|---|
+| BR-001 | Branch inventory | Every branch with its type (feature, bugfix, hotfix, release, user), creator, last activity, merge state and pull requests | Git |
+| BR-002 | Deleted branches | Who deleted which branch, when, and whether it was merged. Read from the push log; without the API, inferred from merges and PR refs | Git |
+| BR-003 | History rewrites on protected branches | Force pushes to, and deletions of, the default, mainline, release or hotfix branches | Push log |
+| BR-004 | Force pushes on working branches | Non-fast-forward pushes to other branches: common after a rebase, but they also erase evidence | Push log |
+| BR-005 | Tag tampering | Tags deleted or moved to another commit after they were created | Push log |
+| BR-006 | Stale branches | No commits for 90 days (`DDF_STALE_DAYS`) | Git |
+| BR-007 | Merged branches not cleaned up | Feature and fix branches fully merged into the default branch that still exist | Git |
+| BR-008 | Branch naming convention | Names outside the agreed prefixes (`DDF_BRANCH_PREFIXES`) | Git |
+| BR-009 | Look-alike or suspicious branch names | Names that impersonate protected branches (homoglyphs such as Cyrillic `а` in `main`, case variants, invisible characters) or use attacker vocabulary | Git |
+| BR-010 | Work outside pull requests | Branches with commits not in the default branch, older than 7 days, that never had a PR | Pull requests |
+
+### Pull requests
+
+| ID | Check | What it looks for | Needs |
+|---|---|---|---|
+| PR-001 | Pull request inventory | Every PR's status, author, reviewers and votes, merge strategy and completion options | Pull requests |
+| PR-002 | Branch policies bypassed | PRs completed with "Override branch policies and enable merge" | Pull requests |
+| PR-003 | Self-approved PRs | The only approving vote came from the author | Pull requests |
+| PR-004 | Merged without any approval | No approving vote at all | Pull requests |
+| PR-005 | Merged despite a rejection | A reviewer's vote was "Rejected" at completion | Pull requests |
+| PR-006 | Rubber-stamp merges | Completed within 5 minutes of creation | Pull requests |
+| PR-007 | Sensitive files with weak review | Pipelines, build scripts, dependency manifests, CODEOWNERS or git attributes changed with fewer than two independent approvals | Pull requests |
+| PR-008 | Abandoned PRs whose changes landed anyway | The commit of an abandoned PR is reachable from the default branch | Pull requests |
+| PR-009 | Long-running PRs | Active for more than 30 days | Pull requests |
+
+### Pushes and commit history
+
+| ID | Check | What it looks for | Needs |
+|---|---|---|---|
+| PU-001 | Direct commits to the default branch | Commits on the default branch that did not arrive through a completed PR (exact with the API, a heuristic without) | Git |
+| CM-001 | Sensitive files committed | Keys, credential stores, `.env` files, Terraform state and database dumps ever added, including files deleted later | Git |
+| CM-002 | Executables and binaries | Compiled executables, libraries and archives in source control | Git |
+| CM-003 | Mass deletions | A single commit deleting 200 or more files | Git |
+| CM-004 | Timestamp anomalies | Commits dated in the future, before git existed, or committed before they were authored | Git |
+| CM-005 | Author identity anomalies | Generic identities such as `root@localhost`, and e-mail addresses used under many different names | Git |
+| CM-006 | Git configuration abuse | Submodules with unsafe URLs or paths escaping the repository, custom filter and diff drivers, symlinks pointing outside the repository | Git |
+
+### Secrets and supply chain
+
+| ID | Check | What it looks for | Needs |
+|---|---|---|---|
+| SE-001 | Secrets in code and history | Every file version on every branch, including lines deleted later: Azure Storage keys, SAS tokens, Azure DevOps PATs, Entra client secrets, AWS and GitHub/GitLab tokens, private keys, connection strings, `.env` assignments, JWTs, webhooks and more. Only a redacted preview and a fingerprint are kept | Git |
+| SC-001 | Insecure dependency sources | `--extra-index-url` (dependency confusion), plain-HTTP or unverified registries, git-URL dependencies, npm install scripts that download from the network | Git |
+
+### Branch policies and audit
+
+| ID | Check | What it looks for | Needs |
+|---|---|---|---|
+| PO-001 | Pull requests required on the default branch | A blocking "Minimum number of reviewers" policy; without it, anyone with Contribute can push directly | Policies |
+| PO-002 | Authors cannot approve their own changes | The requestor's own vote does not count | Policies |
+| PO-003 | Approvals reset on new pushes | Votes reset (or a vote on the last iteration required) when the source branch changes | Policies |
+| PO-004 | Rejections block; two reviewers | A "Rejected" vote blocks completion, and at least two approvers are required | Policies |
+| PO-005 | Build validation | A blocking build validation policy on pull requests | Policies |
+| PO-006 | Supporting policies | Comments resolved before merge, linked work items, commit-author e-mail validation | Policies |
+| AU-001 | Audit trail | Bypassed or removed policies, repository deletion and permission changes in the project | Audit log ("Read audit log" permission) |
 
 ### Threat pack: WFX Loot
 
-Covers credential harvesting ("loot") and exfiltration through repositories and CI/CD:
+Credential harvesting ("loot") and exfiltration through repositories and CI/CD, including the "wfx" CI secret-stealer campaign:
 
-| ID | Detects |
-|---|---|
-| WFX-001 | Exfiltration endpoints: Discord/Telegram webhooks, webhook.site, paste sites, ngrok/cloudflared tunnels, OAST domains |
-| WFX-002 | Credential harvesting: SSH keys, cloud CLI caches, kubeconfig, IMDS/managed-identity tokens, Key Vault bulk reads, OS credential dumping |
-| WFX-003 | Secrets shipped off-box: env dumps piped to the network, `System.AccessToken` and cloud secrets sent to non-Azure hosts |
-| WFX-004 | Pipeline token exposure: secrets echoed or re-encoded to bypass log masking, `persistCredentials: true`, non-secret variables |
-| WFX-005 | Obfuscated payloads (decode-and-exec, `powershell -enc`, large embedded base64) |
-| WFX-006 | Download-and-execute cradles and LOLBin downloaders |
-| WFX-007 | Reverse shells and C2 channels |
-| WFX-008 | Cryptominers |
-| WFX-009 | Repository mirroring (`push --mirror`, `git bundle`) and staging (rclone, azcopy with SAS, archive-then-upload) |
-| WFX-010 | Offensive tooling and loot files committed |
-| WFX-011 | **Poisoned pipeline execution**: branches created and deleted within 24 h without a PR, escalated to critical when the branch changed pipeline files |
-| WFX-012 | Pipeline definitions changed on unmerged branches without review |
-| WFX-013 | New identities touching CI/CD or security-sensitive files |
-| WFX-014 | Anti-forensic cleanup: five or more refs deleted by one identity within an hour |
-| WFX-015 | **The "wfx" CI-secret-stealer campaign** (Nov 2026, first seen in GitHub Actions): payload build IDs and strings, C2 endpoints, the campaign Telegram chat, injected step names, `.ci-xxxxxx.sh` payload scripts, the `<!--WFX-BEGIN-->` loot marker, `wfx-loot-<run id>` artifact names, `wfx-` cache keys, `wfx-ci-*` federated credential names, payload files (`.ci-xxxxxx.sh`, `build-audit-xxxxxx.yml`) and the probe PR's `docs/wfx-audit.md` - from the same `iocs.yaml` as [wfx-loot](#wfx-loot-campaign-scanner-for-azure-devops) |
-| WFX-016 | **The campaign's git footprint**: branch names `wfx-docs`, `chore/xxxxxxxx` and `ci-check-nnnn` (live, deleted, in the push log or as PR source branches); the probe PR (title `docs: dependency audit notes`, its description or `docs/wfx-audit.md`); campaign indicators in PR descriptions and **comment threads**; the exact commit subjects (`ci: refresh build cache`, `chore: add ci helper`, `chore: add dependency audit workflow`, and `ci: restore` / `ci: cleanup` from 24 Oct 2026) with the payload → revert "sandwich"; and **watch-list words** (`git.keywords` in `iocs.yaml`, currently `nnps`, matched case-insensitively anywhere) in branch names, commit messages (subject and body) and commit authors, PR titles, descriptions and comments |
+| ID | Detects | Needs |
+|---|---|---|
+| WFX-001 | Exfiltration endpoints: Discord and Telegram webhooks, webhook.site, paste sites, ngrok and cloudflared tunnels, OAST domains | Git |
+| WFX-002 | Credential harvesting: SSH keys, cloud CLI caches, kubeconfig, instance-metadata and managed-identity tokens, bulk Key Vault reads, OS credential dumping | Git |
+| WFX-003 | Secrets shipped off-box: environment dumps piped to the network, `System.AccessToken` and cloud secrets sent to non-Azure hosts | Git |
+| WFX-004 | Pipeline token exposure: secrets echoed or re-encoded to bypass log masking, `persistCredentials: true`, secrets set as ordinary variables | Git |
+| WFX-005 | Obfuscated payloads: decode-and-execute, `powershell -enc`, large embedded base64 | Git |
+| WFX-006 | Download-and-execute cradles and LOLBin downloaders | Git |
+| WFX-007 | Reverse shells and C2 channels | Git |
+| WFX-008 | Cryptominers | Git |
+| WFX-009 | Repository mirroring (`push --mirror`, `git bundle`) and data staging (rclone, azcopy with SAS, archive-then-upload) | Git |
+| WFX-010 | Offensive tooling and loot files committed | Git |
+| WFX-011 | **Poisoned pipeline execution**: branches created and deleted within 24 h without a PR; critical when the branch changed pipeline files | Push log |
+| WFX-012 | Pipeline definitions changed on unmerged branches without review | Git |
+| WFX-013 | New identities (first commit in the last 30 days of activity) touching CI/CD or security-sensitive files | Git |
+| WFX-014 | Anti-forensic cleanup: five or more refs deleted by one identity within an hour | Push log |
+| WFX-015 | **The "wfx" campaign in files** (Nov 2026, first seen in GitHub Actions): payload build IDs and strings, C2 endpoints, the campaign Telegram chat and bot, injected step names, `.ci-xxxxxx.sh` payload scripts, the `<!--WFX-BEGIN-->` loot marker, `wfx-loot-<run id>` artifact names, `wfx-` cache keys, `wfx-ci-*` federated credential names, payload files (`.ci-xxxxxx.sh`, `build-audit-xxxxxx.yml`) and the probe PR's `docs/wfx-audit.md`. Uses the same `iocs.yaml` as [wfx-loot](#wfx-loot-campaign-scanner-for-azure-devops) | Git |
+| WFX-016 | **The "wfx" campaign in git activity**: branch names `wfx-docs`, `chore/xxxxxxxx` and `ci-check-nnnn` (live, deleted, in the push log or as PR source branches); the probe PR (title `docs: dependency audit notes`, its description or `docs/wfx-audit.md`); campaign indicators in PR descriptions and **comment threads**; the exact commit subjects (`ci: refresh build cache`, `chore: add ci helper`, `chore: add dependency audit workflow`, and `ci: restore` / `ci: cleanup` from 24 Oct 2026) with the payload → revert "sandwich"; and **watch-list words** (`git.keywords` in `iocs.yaml`, currently `nnps`, matched in any case, anywhere) in branch names, commit messages (subject and body), commit authors, PR titles, descriptions and comments | Git; pull requests and comments need the API |
 
 Findings are mapped to MITRE ATT&CK techniques and OWASP CI/CD risks (CICD-SEC-4, CICD-SEC-6).
 
@@ -210,7 +268,7 @@ uv run wfx-loot scan --repo my-org/web/api --repo https://dev.azure.com/my-org/w
 uv run wfx-loot scan --local ./api=my-org/web/api            # a local clone (no Azure API needed)
 uv run wfx-loot scan --org my-org --fetch-logs --logs cloudtrail:./exports/ct --logs ./exports/entra-signins.json \
                      --logs ado-audit:./exports/auditlog.csv --affected-csv affected_repos.csv --registry-lookups
-uv run wfx-loot checklist                                    # all 59 checklist items and 7 hardening controls
+uv run wfx-loot checklist                                    # all 60 checklist items and 7 hardening controls
 uv run wfx-loot iocs                                         # IOC set version and counts
 uv run wfx-loot render wfx-loot-report/wfx-loot-report.json --format html
 uv run wfx-loot demo                                         # sample data: a fictitious organisation, scanned offline
@@ -237,17 +295,20 @@ The planted scripts contain the campaign's indicators, but they exit on their fi
 
 Missing user permissions do not break the scan: affected items are reported as "not checked" with the reason.
 
-**What it checks (nine modules)**
+**What it checks: 60 checklist items in nine modules, plus 7 hardening controls.** Items marked *(env)* are evaluated from exported logs and organisation-level data; the rest are evaluated per repository.
 
-1. Affected repositories (seed list, campaign accounts, `affected_repos.csv`, repositories imported or mirrored from an affected GitHub repository, forks, dependents through pipeline `resources.repositories`, submodules and manifests).
-2. Git and Azure DevOps IOCs (probe PRs by title, body or their `docs/wfx-audit.md` file and blob; campaign branches; campaign commit subjects from 24 Oct; sandwich commits; campaign indicators in PR descriptions and comment threads (M2.11: loot marker, C2, Telegram, payload files, `wfx-loot-<id>` artifacts, `wfx-ci-*` credentials); deleted runs, run-number gaps left by purged runs and stealer output in run logs; `build-audit-*` and `Dependency Audit xxxx` pipelines; forged and `wfx` statuses; `wfx-loot-<id>` artifacts; `wfx-` cache keys; run summaries).
-3. File IOCs (payload names, hashes, build IDs, strings such as `WF_TG_BOTS`, `WF_EXFIL_*` and `.wfx-$$`, `convertToJson(variables)` / `toJSON(secrets)`, `System.AccessToken` and runtime tokens, `addSpnToEnvironment`, lifecycle hooks and npm scripts running `.ci-*.sh`, `Agent.Worker` memory reads, injected steps such as `Restore cache xxxx`).
-4. Network (C2 endpoints including the precursor and GhostAction-era servers, raw-IP:8080/8081 and `/exfil` uploads, agent egress).
-5. Telegram exfiltration paths, detected only and never contacted (chat IDs, Bot API calls, bot tokens with the campaign's bot IDs flagged critical, multipart uploads, agent egress).
-6. Packages (Packagist, Go, lockfile IOCs, window releases, new install scripts).
-7. Cloud persistence from log exports (AWS keys and trust policies, `wfx-<pid>` role sessions, workload-identity-federation and OIDC role assumptions attributed to `sc://org/project/connection` subjects, Entra `wfx-ci-*` credentials, Azure CLI token reuse, GCP, Vault, Kubernetes).
-8. Exposure mapping (variable groups, secure files and service connections each pipeline can reach, job-token scope, `persistCredentials`, workload identity, credential classes, re-compromised repositories).
-9. Heuristics (macro funnels, fork builds with secrets, direct pushes and policy bypasses, new service hooks and extensions, token use from new IPs).
+| Module | Checklist items |
+|---|---|
+| 1. Affected repositories | M1.1 Mirror of a known affected repository · M1.2 Mirror of a campaign account · M1.3 Listed in `affected_repos.csv` · M1.4 Fork of a listed repository · M1.5 Depends on a listed repository (pipeline `resources.repositories`, submodules, manifests) |
+| 2. Git and Azure DevOps IOCs | M2.1 Probe PR `docs: dependency audit notes` (title, body, `docs/wfx-audit.md` file or blob) · M2.2 Campaign branch names · M2.3 Campaign commit messages (from 24 Oct 2026) · M2.4 Sandwich commit · M2.5 Deleted or payload pipeline runs, run-number gaps, stealer output in run logs · M2.6 Fake "succeeded" statuses · M2.7 `wfx-loot-<id>` build artifacts · M2.8 `wfx-` cache keys · M2.9 `<!--WFX-BEGIN-->` run summaries · M2.10 Known payload commits · M2.11 PR descriptions and comments |
+| 3. File and content IOCs | M3.1 Payload file names · M3.2 Payload SHA-256 · M3.3 Payload build IDs · M3.4 Payload strings (`WF_TG_BOTS`, `WF_EXFIL_*`, `.wfx-$$` ...) · M3.5 Bulk secret serialisation (`convertToJson(variables)`, `toJSON(secrets)`) · M3.6 Job token exposure · M3.7 Lifecycle hooks and appended script lines · M3.8 Agent memory scraping · M3.9 Injected step names (`Restore cache xxxx`) |
+| 4. Network IOCs | M4.1 Campaign C2 endpoints in code · M4.2 Generic exfiltration pattern (raw IP on 8080/8081, `/exfil`) · M4.3 Agent egress to C2 *(env)* |
+| 5. Telegram exfiltration (detected, never contacted) | M5.1 Campaign chat ID · M5.2 Telegram API calls in CI · M5.3 Bot tokens (the campaign's bot IDs are critical) · M5.4 Chat-ID pattern near Telegram calls · M5.5 Telegram credential variables · M5.6 Multipart document upload · M5.7 Agent egress to Telegram *(env)* |
+| 6. Packages | M6.1 Packagist `digitalelvis/neuronai-studio` 3.14.3 · M6.2 Go `onuragtas/docker-env` v1.0.278 / v1.0.280 · M6.3 IOC packages in lockfiles · M6.4 Packages published in the window by implicated maintainers · M6.5 New install scripts in dependencies |
+| 7. Cloud persistence *(env)* | M7.1 AWS access keys created · M7.2 AWS trust-policy backdoors · M7.3 AWS role assumption from pipeline OIDC (incl. `wfx-<pid>` sessions) · M7.4 Entra federated credentials `wfx-ci-*` · M7.5 Azure CLI refresh-token reuse · M7.6 GCP token minting from pipeline OIDC · M7.7 Vault logins and Kubernetes token reviews from agents |
+| 8. Exposure mapping | M8.1 Reachable secrets (variable groups, secure files, service connections) · M8.2 Job token scope · M8.3 Workload identity / OIDC · M8.4 Credential classes reachable · M8.5 Re-compromised (v1/v2 and v5) |
+| 9. Heuristics | M9.1 Secrets funnelled into one variable · M9.2 Environment or credential archiving · M9.3 Add → revert within seconds · M9.4 Docs-only probe PR bursts · M9.5 Fork PR builds with secrets · M9.6 Direct or build-service pushes · M9.7 New service hooks and access paths · M9.8 PATs or SSH keys from new IPs *(env)* |
+| Hardening | H1 Required reviewers on pipeline files · H2 No direct pushes to the default branch · H3 Least-privilege job token · H4 Required checks bound to an identity · H5 Scoped service connections · H6 `npm ci --ignore-scripts` · H7 Pinned templates and actions |
 
 **Inputs.** `--logs [KIND:]PATH` accepts files or directories. The kind is auto-detected, or you can give it explicitly as one of `cloudtrail`, `iam-credential-report`, `iam-auth-details`, `entra-audit`, `entra-signin`, `entra-fic`, `gcp-audit`, `vault-audit`, `k8s-audit`, `ado-audit` (an Azure DevOps audit-log export, JSON or CSV) or `egress`. With `--org` or `--project`, the organisation's service hooks and audit log are also read through the API, with a 30-day baseline before the window for "new IP" checks; `--no-org-checks` turns that off. `--agent-cidr` names your self-hosted agent or NAT egress ranges.
 
@@ -278,6 +339,87 @@ docker run --rm -e SYSTEM_ACCESSTOKEN -v "$PWD/out:/out" ddf-paw uv run wfx-loot
 ```
 
 The output folder must be writable by uid 10001.
+
+---
+
+## FAQ
+
+### Safety and privacy
+
+**Does DDF-Paw change anything in my repositories or in Azure DevOps?**
+No. Repositories are copied as a bare mirror into DDF-Paw's own data folder, and the copy is deleted after the scan unless `DDF_KEEP_CLONES=1`. Azure DevOps is only read, with GET requests, and local folders are only read. wfx-loot refuses any other request method in code.
+
+**Does my code or data leave the machine? Is AI used?**
+No AI, LLM or analytics service is called. Network traffic goes only to Microsoft Entra sign-in and the Azure DevOps hosts of the repositories you scan, plus the npm registry when you run `wfx-loot` with `--registry-lookups`. The UI loads nothing from CDNs.
+
+**Are secrets stored in the report?**
+No. A secret finding keeps only a redacted preview (`AKIA…[20 chars]`) and a fingerprint; wfx-loot shows at most the first and last 4 characters. A quoted PR comment stops at the matched indicator, because what follows a loot marker may be stolen secrets.
+
+### Connecting
+
+**I'm signed in to dev.azure.com in my browser. Why does DDF-Paw only see public projects?**
+DDF-Paw is a different site and cannot reuse that browser session. On your own computer, run `az login` and then `uv run ddf-paw serve --azure-cli`. On a shared server, set up Microsoft sign-in (`DDF_AZURE_CLIENT_ID`). See [Connecting to Azure DevOps](#connecting-to-azure-devops).
+
+**Do I need a personal access token (PAT)?**
+No. DDF-Paw uses your Microsoft Entra sign-in, the Azure CLI's sign-in, or in Azure Pipelines the pipeline's `SYSTEM_ACCESSTOKEN`. Tokens are kept in memory only.
+
+**What permissions does my account need?**
+Read access to code covers most checks: repositories, pull requests, pushes and branch policies. AU-001 also needs the *Read audit log* permission, and wfx-loot's pipeline items need read access to builds, pipelines and the Library. Azure DevOps applies your own permissions. Anything you cannot read is reported as *not evaluated* with the reason, never as a pass.
+
+### Scanning
+
+**Deep scan or date range: which should I use?**
+Run a deep scan first: it covers the whole history and gives you a baseline. Use a date range for faster follow-up scans or to focus on an incident window; for the wfx campaign, start at 24 Oct 2026. A date range does not report a secret committed before its start date. Current-state checks such as branch policies are evaluated either way.
+
+**Can I scan several repositories at once?**
+Yes. In *Browse Azure DevOps*, pick an organization, then projects and repositories. You get one report per repository plus a consolidated report with a check × repository matrix.
+
+**Can I scan GitHub, Azure DevOps Server or a folder on my computer?**
+Yes. Any HTTPS git remote gets the *Git* checks; pull request, push log, policy and audit checks need Azure DevOps. For Azure DevOps Server, paste the repository URL, add the host to `DDF_ALLOWED_HOSTS` and set `DDF_ALLOW_PRIVATE_HOSTS=1`. For folders on the DDF-Paw machine, start it with `--allow-local`.
+
+**How long does a scan take?**
+From seconds for a small repository to many minutes for a long history; most of the time goes into cloning and reading file versions. Budgets such as `DDF_MAX_COMMITS`, `DDF_MAX_PRS`, `DDF_MAX_PR_THREADS` and `DDF_MAX_SCAN_BYTES` cap the work, and anything they leave out is listed in the report's coverage notes. A date-range scan is much faster.
+
+**Can I use it as a gate in a pipeline?**
+Yes. `uv run ddf-paw scan <url> --fail-on high` exits with code 2 when any finding is at or above that severity. wfx-loot exits with code 1 on a finding at or above `--fail-on`; in Azure Pipelines it also writes issues, a run summary and the `wfxLootVerdict` output variable.
+
+### Results
+
+**How are the score and grade calculated?**
+Every failing or warning check takes points off 100: 20 if its worst finding is critical, 8 if high, 3 if medium, 1 if low, and up to the same amount again when it has more findings. Grades are A from 90, B from 75, C from 60, D from 40, and F below 40.
+
+**A finding is a false positive. What do I do?**
+Mark it **Wrong ✗** with a note in the checklist, or **Right ✓** to confirm it. Verdicts are saved with the scan, appear in the consolidated report's *Collective notes* and are included in the CSV export. Pattern-based detection produces some false positives by design.
+
+**Why is a `ci: cleanup` commit or a `chore/refactor` branch flagged?**
+They match campaign indicators but are also ordinary names, so they get lower severities:
+
+* `ci: restore` and `ci: cleanup` commits are reported only from 24 Oct 2026, as low or medium. They become high or critical only when they undo another commit within 90 seconds, the campaign's "sandwich".
+* A `chore/` branch whose 8-character suffix is an ordinary word is medium, with a note to confirm before acting.
+
+**Why does the demo organization get an F?**
+Its `payments-api` repository is deliberately compromised: scenarios are planted so that every check has something to find. Every name, identity and secret in it is fictitious, and the planted scripts exit before doing anything.
+
+### The wfx campaign
+
+**DDF-Paw or wfx-loot: which should I run?**
+Run DDF-Paw for the overall security of your repositories, including the campaign's traces in files, branches, pull requests, comments and commits (WFX-015, WFX-016). Run wfx-loot when you investigate the campaign itself: its 60-item checklist adds pipeline runs, artifacts, run summaries and logs, service connections, packages, cloud logs and a remediation playbook.
+
+**How do I add new IOCs or a watch-list word such as `nnps`?**
+Edit [`src/wfx_loot/iocs.yaml`](src/wfx_loot/iocs.yaml). Watch-list words go under `git.keywords`, for example `{value: "nnps", severity: high}`; branch patterns go under `git.branch_patterns`, commit subjects under `git.commit_messages`, and so on. Restart DDF-Paw to load the change. wfx-loot also accepts `--iocs extra.yaml`, which is merged on top of the built-in file.
+
+**The scan found campaign indicators. What now?**
+Treat the accounts involved as compromised:
+
+1. Revoke their PATs and sign-in sessions.
+2. Check which pipeline runs the branches and commits triggered, and rotate every secret those pipelines could read.
+3. Remove persistence such as `wfx-ci-*` federated credentials.
+4. Run `uv run wfx-loot scan --repo <org>/<project>/<repo>` for the full campaign checklist and remediation playbook.
+
+### Data
+
+**Where is data stored, and how do I delete it?**
+In `DDF_DATA_DIR` (default `.ddf_data`): a SQLite database with reports and verdicts, plus temporary clones that are removed after each scan. Delete a scan or consolidated report from the home screen's lists, or with `DELETE /api/scans/{id}` or `DELETE /api/batches/{id}`. Delete the folder to remove everything.
 
 ---
 
