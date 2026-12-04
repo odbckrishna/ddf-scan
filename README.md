@@ -2,7 +2,15 @@
 
 *Sniffing out anomalies in your data.*
 
-DDF-Paw is a read-only security scanner for Azure Repos and Azure Pipelines. In short, it:
+## Problem statement
+
+**Scan Azure DevOps for WFX Loot threats.** The "wfx" CI secret-stealer campaign (precursor wave from 24 Oct 2026, main wave from 10 Nov 2026, first seen in GitHub Actions) plants payload code in repositories and pipelines, runs it with the pipeline's secrets and sends the loot out through HTTP servers, Telegram, pipeline artifacts, caches and run summaries. It then hides its tracks with throwaway branches, probe pull requests, commits reverted within seconds and deleted runs. Teams need to know, for each repository, whether they were hit, which secrets were exposed and which accounts to treat as compromised, without running anything risky and without sending their code to a third party.
+
+## Summary
+
+DDF-Paw scans your Azure Repos for WFX Loot threats. It reads every branch, tag, commit and file version (deleted ones included), every pull request with its description and comments, the push log, branch policies and the audit log, and matches them against the campaign's indicators: payload files and strings, C2 and Telegram channels, campaign branch names, probe pull requests, commit messages and watch-list words such as `nnps`. General secret, code and review-hygiene checks run alongside. The result is a scored report, per repository or across many, that shows where the campaign touched, who was involved and what to rotate. DDF-Paw is read-only and runs on your machine with no AI calls; the bundled `wfx-loot` command extends the hunt to pipeline runs, logs, artifacts and cloud persistence.
+
+In five points, DDF-Paw:
 
 1. **Scans the way you work.** Browse your Azure DevOps organization, paste a repository URL or give a local folder. Scan one repository or many at once, either as a deep scan of the whole history or as a faster date-range scan.
 2. **Reconstructs what happened in each repository.** It reads every branch and tag (deleted ones too), every pull request, the push log, branch policies and the audit log. That catches bypassed or self-approved reviews, force pushes, direct commits and tampered tags.
@@ -12,7 +20,7 @@ DDF-Paw is a read-only security scanner for Azure Repos and Azure Pipelines. In 
 
 Everything runs locally, with no AI or LLM calls, and nothing in your repositories or Azure DevOps is changed. Network traffic goes only to Microsoft Entra sign-in and Azure DevOps (the repository host, its audit log and organization discovery).
 
-**Jump to:** [Quick start](#quick-start) · [All checks](#all-checks) · [wfx-loot](#wfx-loot-campaign-scanner-for-azure-devops) · [FAQ](#faq) · [Configuration](#configuration)
+**Jump to:** [Problem statement](#problem-statement) · [Summary](#summary) · [Quick start](#quick-start) · [All checks](#all-checks) · [wfx-loot](#wfx-loot-campaign-scanner-for-azure-devops) · [FAQ](#faq) · [Configuration](#configuration)
 
 ---
 
